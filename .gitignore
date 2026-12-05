@@ -1,0 +1,18 @@
+# Maven compilation output and test reports.
+/target/
+
+# Personal runtime records; retain the directory placeholders.
+/data/**/*.properties
+/data/**/*.tmp
+
+# Local IDE settings.
+/.idea/
+*.iml
+/.vscode/
+/.classpath
+/.project
+/.settings/
+
+# Word temporary files and initial test file
+~$*
+/hit.txt

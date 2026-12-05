@@ -1,0 +1,64 @@
+package lostfound.model;
+
+import java.time.Instant;
+
+/** An immutable text post. A reply holds an ID, rather than a tree of children. */
+public final class Post {
+    private final long postID;
+    private final long threadID;
+    private final String authorID;
+    private final Long parentPostID;
+    private final String postContent;
+    private final Instant creationTime;
+
+    public Post(long postID, long threadID, String authorID, Long parentPostID,
+                String postContent, Instant creationTime) {
+        if (postID <= 0 || threadID <= 0) {
+            throw new IllegalArgumentException("Post and thread IDs must be positive.");
+        }
+        if (authorID == null || authorID.isBlank()) {
+            throw new IllegalArgumentException("Author ID must not be blank.");
+        }
+        if (parentPostID != null && parentPostID <= 0) {
+            throw new IllegalArgumentException("Parent post ID must be positive.");
+        }
+        if (postContent == null || postContent.isBlank()) {
+            throw new IllegalArgumentException("Post content must not be blank.");
+        }
+        if (creationTime == null) {
+            throw new IllegalArgumentException("Creation time is required.");
+        }
+
+        this.postID = postID;
+        this.threadID = threadID;
+        this.authorID = authorID;
+        this.parentPostID = parentPostID;
+        // Validate without trimming: the user's spaces and line breaks are data.
+        this.postContent = postContent;
+        this.creationTime = creationTime;
+    }
+
+    public long getPostID() {
+        return postID;
+    }
+
+    public long getThreadID() {
+        return threadID;
+    }
+
+    public String getAuthorID() {
+        return authorID;
+    }
+
+    public Long getParentPostID() {
+        return parentPostID;
+    }
+
+    public String getPostContent() {
+        return postContent;
+    }
+
+    public Instant getCreationTime() {
+        return creationTime;
+    }
+}
