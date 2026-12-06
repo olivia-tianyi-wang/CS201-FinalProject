@@ -1,5 +1,7 @@
 package lostfound.storage;
 
+import lostfound.enums.ThreadType;
+import lostfound.enums.ItemTag;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
 
@@ -12,7 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.DateTimeException;
-import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -98,6 +100,18 @@ public class StorageService {
         properties.setProperty("threadID", Long.toString(thread.getThreadID()));
         properties.setProperty("authorID", thread.getAuthorID());
         properties.setProperty("title", thread.getTitle());
+        properties.setProperty("threadType", thread.getThreadType().name());
+        properties.setProperty("location", thread.getLocation());
+        properties.setProperty("eventTime", thread.getEventTime().toString());
+        properties.setProperty("imagePath", thread.getImagePath());
+        List<String> tagNames = new ArrayList<>();
+        Set<ItemTag> tags = thread.getTags();
+        for (ItemTag tag : ItemTag.values()) {
+            if (tags.contains(tag)) {
+                tagNames.add(tag.name());
+            }
+        }
+        properties.setProperty("tags", String.join(",", tagNames));
         properties.setProperty("creationTime", thread.getCreationTime().toString());
         properties.setProperty("mainPostID", Long.toString(thread.getMainPost().getPostID()));
 
@@ -129,7 +143,15 @@ public class StorageService {
             }
             String authorID = required(properties, "authorID");
             String title = required(properties, "title");
-            Instant creationTime = Instant.parse(required(properties, "creationTime"));
+            ThreadType threadType = ThreadType.valueOf(required(properties, "threadType"));
+            String location = required(properties, "location");
+            LocalDateTime eventTime = LocalDateTime.parse(required(properties, "eventTime"));
+            String imagePath = required(properties, "imagePath");
+            Set<ItemTag> tags = new HashSet<>();
+            for (String name : required(properties, "tags").split(",", -1)) {
+                tags.add(ItemTag.valueOf(name));
+            }
+            LocalDateTime creationTime = LocalDateTime.parse(required(properties, "creationTime"));
             long mainPostID = positiveID(required(properties, "mainPostID"));
             List<Post> posts = new ArrayList<>();
 
@@ -145,12 +167,13 @@ public class StorageService {
                 String parentText = required(properties, prefix + "parentPostID");
                 Long parentID = parentText.isEmpty() ? null : positiveID(parentText);
                 String content = required(properties, prefix + "postContent");
-                Instant postTime = Instant.parse(required(properties, prefix + "creationTime"));
+                LocalDateTime postTime = LocalDateTime.parse(required(properties, prefix + "creationTime"));
                 posts.add(new Post(postID, postThreadID, postAuthorID, parentID, content, postTime));
             }
 
             // The model also checks main-post, author and reply-reference integrity.
-            return new DiscussionThread(threadID, authorID, title, creationTime, mainPostID, posts);
+            return new DiscussionThread(threadID, authorID, title, creationTime,
+                    mainPostID, posts, threadType, location, eventTime, imagePath, tags);
         } catch (IllegalArgumentException | DateTimeException exception) {
             // Damaged files are storage errors. Never silently return an empty replacement.
             throw new IOException("Invalid saved thread: " + file + ". " + exception.getMessage(), exception);

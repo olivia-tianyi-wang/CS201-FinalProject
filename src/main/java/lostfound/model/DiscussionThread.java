@@ -1,22 +1,60 @@
 package lostfound.model;
 
-import java.time.Instant;
+import lostfound.enums.ThreadType;
+import lostfound.enums.ItemTag;
+
+import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /** A read-only snapshot of one thread. Services replace it after a successful save. */
 public final class DiscussionThread {
     private final long threadID;
     private final String authorID;
     private final String title;
-    private final Instant creationTime;
+    private final ThreadType threadType;
+    private final String location;
+    private final LocalDateTime eventTime;
+    private final String imagePath;
+    private final Set<ItemTag> tags;
+    private final LocalDateTime creationTime;
     private final HashMap<Long, Post> postMap;
     private final Post mainPost;
 
     public DiscussionThread(long threadID, String authorID, String title,
-                            Instant creationTime, long mainPostID, List<Post> posts) {
+                            LocalDateTime creationTime, long mainPostID, List<Post> posts,
+                            ThreadType threadType, String location, LocalDateTime eventTime,
+                            String imagePath, Set<ItemTag> tags) {
+        if (tags == null || tags.isEmpty() || new HashSet<>(tags).contains(null)) {
+            throw new IllegalArgumentException("Select at least one tag; tags must not contain null.");
+        }
+        if (location == null || location.isBlank()) {
+            throw new IllegalArgumentException("Location must not be blank.");
+        }
+        if (eventTime == null) {
+            throw new IllegalArgumentException("Event time is required.");
+        }
+        if (imagePath == null || imagePath.isBlank()) {
+            throw new IllegalArgumentException("Image path must not be blank.");
+        }
+        // Validate the stored path only: the original image may have disappeared.
+        Path image = Path.of(imagePath);
+        if (!image.isAbsolute() || image.getFileName() == null) {
+            throw new IllegalArgumentException("Image path must be an absolute file path.");
+        }
+        String name = image.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (!name.endsWith(".jpg") && !name.endsWith(".jpeg") && !name.endsWith(".png")) {
+            throw new IllegalArgumentException("Image must have a JPG, JPEG or PNG extension.");
+        }
+        if (threadType == null) {
+            throw new IllegalArgumentException("Thread type is required.");
+        }
         if (threadID <= 0 || mainPostID <= 0) {
             throw new IllegalArgumentException("Thread and main post IDs must be positive.");
         }
@@ -33,6 +71,11 @@ public final class DiscussionThread {
         this.threadID = threadID;
         this.authorID = authorID;
         this.title = title;
+        this.threadType = threadType;
+        this.location = location;
+        this.eventTime = eventTime;
+        this.imagePath = imagePath;
+        this.tags = new HashSet<>(tags);
         this.creationTime = creationTime;
         this.postMap = new HashMap<>();
 
@@ -82,8 +125,28 @@ public final class DiscussionThread {
         return title;
     }
 
-    public Instant getCreationTime() {
+    public ThreadType getThreadType() {
+        return threadType;
+    }
+
+    public String getLocation() {
+        return location;
+    }
+
+    public LocalDateTime getEventTime() {
+        return eventTime;
+    }
+
+    public String getImagePath() {
+        return imagePath;
+    }
+
+    public LocalDateTime getCreationTime() {
         return creationTime;
+    }
+
+    public Set<ItemTag> getTags() {
+        return new HashSet<>(tags);
     }
 
     public Post getMainPost() {
@@ -110,6 +173,6 @@ public final class DiscussionThread {
         List<Post> posts = getPosts();
         posts.add(post);
         return new DiscussionThread(threadID, authorID, title, creationTime,
-                mainPost.getPostID(), posts);
+                mainPost.getPostID(), posts, threadType, location, eventTime, imagePath, tags);
     }
 }

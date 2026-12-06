@@ -2,7 +2,24 @@
 
 Planning baseline: December 2, 2026. Updated with the user's agreed MVP scope on the same date. The scope below supersedes the earlier proposed listing/search/edit/resolve feature set; implementation recommendations remain adjustable.
 
-December 5 implementation update: `backend-design.docx` is the current contract and its decision register resolves D1-D9. Models/services/storage and 30 backend tests now exist under the standard Maven layout. Numeric IDs, typed queries, immutable snapshots, REQUEST/OFFER types, optional informational expiry, a single administrator profile and atomic whole-state Properties persistence are selected. Older recommendations below about String IDs, separate record files and build setup are historical planning context. Next work is frontend integration and executable GUI packaging; run `mvnw.cmd test` to verify the backend.
+December 6 implementation update: the implemented contract is documented in
+`backend-implementation.md` and README. The backend has immutable snapshots,
+numeric IDs and one Properties file per thread. LOST/FOUND classification and
+`listThreadsByType(ThreadType)` are implemented; REQUEST/OFFER, expiry and user
+management are not. Mandatory location, user-provided eventTime and one original
+absolute image path are now implemented. The backend never copies or deletes images;
+missing images do not block loading. Old records missing required metadata need an
+explicitly approved migration with real values. All business times now use Beijing LocalDateTime: user input is stored unchanged,
+and automatic publication times use an Asia/Shanghai Clock. No user-time conversion
+or zone/offset persistence is performed; old Instant strings require an approved
+migration and are safely rejected. Manual required tags (ELECTRONICS, STUDENT_ID_CARD, DAILY_ITEM) and stateless
+searchThreads(type, selectedTags) are implemented. Type and multi-tag filters are
+independent and use AND logic. No keyword search is implemented. Missing/invalid
+saved tags fail loading without migration. The source defines 118 tests. The Windows wrapper currently
+fails before Maven starts; direct JUnit engine verification passed all 118 with
+temporary-directory cleanup disabled for the restricted environment. Older design
+and planning notes below are historical; classification and mandatory metadata extend the earlier MVP; location/date search
+remain out of scope.
 
 ## Goal and working assumptions
 
@@ -54,7 +71,7 @@ The user specified:
 - Create plain-text posts and reply to existing posts. The main post has no reply target; every later post references the post it replies to.
 - Display posts chronologically in one flat list. Replying to a post does not place the reply beside it or create nested display groups. Do not build a tree or child-node collections.
 - Keep individual posts unchanged after creation. The phrase "No deleting or deleting posts" is interpreted as no editing or deleting individual posts; this is an interpretation of the typo, not a separately confirmed feature decision.
-- No tag search.
+- Predefined-tag filtering is now implemented; keyword search remains excluded.
 - One user with administrator privileges. Their user ID is their NetID. No password or login flow.
 
 Supporting behavior recommended so the MVP is usable:
@@ -68,7 +85,10 @@ Supporting behavior recommended so the MVP is usable:
 - Configure the single administrator's NetID once; use it automatically for author IDs. The actual NetID is still to be supplied at implementation time.
 - Keep ordering deterministic when creation times are equal, and show understandable missing-record and storage errors.
 
-Text search, tags, lost/found filters, resolved status, post editing, attachments, multiple users, and online synchronization are outside this MVP plan. Revisit them only if the user expands the scope.
+Historical exclusions have been extended: LOST/FOUND filters, required predefined tags,
+combined type/tag filtering and original image paths are now implemented. Keyword
+search, resolved status, post editing, multiple users and online synchronization remain
+out of scope. Later implementation contracts above supersede older proposals below.
 
 ## Milestones
 

@@ -1,6 +1,6 @@
 package lostfound.model;
 
-import java.time.Instant;
+import java.time.LocalDateTime;
 
 /** An immutable text post. A reply holds an ID, rather than a tree of children. */
 public final class Post {
@@ -9,10 +9,10 @@ public final class Post {
     private final String authorID;
     private final Long parentPostID;
     private final String postContent;
-    private final Instant creationTime;
+    private final LocalDateTime creationTime;
 
     public Post(long postID, long threadID, String authorID, Long parentPostID,
-                String postContent, Instant creationTime) {
+                String postContent, LocalDateTime creationTime) {
         if (postID <= 0 || threadID <= 0) {
             throw new IllegalArgumentException("Post and thread IDs must be positive.");
         }
@@ -58,7 +58,7 @@ public final class Post {
         return postContent;
     }
 
-    public Instant getCreationTime() {
+    public LocalDateTime getCreationTime() {
         return creationTime;
     }
 }
