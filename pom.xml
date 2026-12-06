@@ -60,7 +60,7 @@
                 <configuration>
                     <archive>
                         <manifest>
-                            <mainClass>lostfound.demo.BackendDemo</mainClass>
+                            <mainClass>lostfound.Main</mainClass>
                         </manifest>
                     </archive>
                 </configuration>
@@ -68,3 +68,4 @@
         </plugins>
     </build>
 </project>
+
