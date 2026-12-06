@@ -1,0 +1,71 @@
+package lostfound.ui;
+
+import javax.swing.*;
+import javax.swing.border.Border;
+import java.awt.*;
+
+/** A few shared defaults keep the standard Swing controls consistent. */
+public final class UiStyle {
+    static final Color BLUE = new Color(0x012169);
+    static final Color BORDER = new Color(0xE2E8F0);
+
+    public static void install() {
+        try {
+            UIManager.setLookAndFeel("javax.swing.plaf.metal.MetalLookAndFeel");
+        } catch (Exception error) {
+            throw new IllegalStateException("Cannot initialize Swing appearance.", error);
+        }
+        UIManager.put("Button.gradient", null);
+        UIManager.put("CheckBox.gradient", null);
+        String[] fonts = {"Label", "Button", "TextField", "TextArea", "ComboBox",
+                "CheckBox", "List", "Tree", "OptionPane"};
+        for (String control : fonts) {
+            UIManager.put(control + ".font", new Font("SansSerif", Font.PLAIN, 14));
+            UIManager.put(control + ".foreground", new Color(0x202124));
+            UIManager.put(control + ".background", Color.WHITE);
+        }
+        UIManager.put("Panel.background", Color.WHITE);
+        UIManager.put("OptionPane.background", Color.WHITE);
+        UIManager.put("ComboBox.buttonBackground", Color.WHITE);
+        UIManager.put("List.selectionBackground", BLUE);
+        UIManager.put("List.selectionForeground", Color.WHITE);
+        UIManager.put("Tree.selectionBackground", BLUE);
+        UIManager.put("Tree.selectionForeground", Color.WHITE);
+        Border inputBorder = BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        UIManager.put("TextField.border", inputBorder);
+        UIManager.put("TextArea.border", inputBorder);
+        UIManager.put("ScrollPane.border", BorderFactory.createLineBorder(BORDER));
+    }
+
+    static void button(JButton button, boolean primary) {
+        button.setBackground(primary ? BLUE : Color.WHITE);
+        button.setForeground(primary ? Color.WHITE : BLUE);
+        button.setFocusPainted(false);
+        button.setUI(new javax.swing.plaf.basic.BasicButtonUI() {
+            @Override
+            public void paint(Graphics graphics, JComponent component) {
+                ((RoundedBorder) component.getBorder()).paintBackground(component, graphics);
+                super.paint(graphics, component);
+            }
+        });
+        button.setOpaque(false);
+        button.setContentAreaFilled(false);
+        button.setBorder(new RoundedBorder(primary ? BLUE : Color.WHITE,
+                primary ? BLUE : BORDER, 10));
+    }
+
+    static void window(JRootPane root) {
+        root.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+        root.getContentPane().setBackground(Color.WHITE);
+        if (root.getContentPane().getLayout() instanceof BorderLayout) {
+            BorderLayout layout = (BorderLayout) root.getContentPane().getLayout();
+            layout.setHgap(12);
+            layout.setVgap(16);
+        }
+    }
+}
+
+
+
