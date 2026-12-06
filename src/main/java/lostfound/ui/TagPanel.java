@@ -16,8 +16,12 @@ final class TagPanel extends JPanel {
     };
 
     TagPanel() {
+        this(true);
+    }
+
+    TagPanel(boolean showLabel) {
         super(new FlowLayout(FlowLayout.LEFT));
-        add(new JLabel("Tags"));
+        if (showLabel) add(new JLabel("Tags"));
         for (JCheckBox box : boxes) add(box);
     }
 

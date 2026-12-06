@@ -2,6 +2,7 @@ package lostfound.model;
 
 import lostfound.enums.ThreadType;
 import lostfound.enums.ItemTag;
+import lostfound.enums.ThreadStatus;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -10,7 +11,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /** A read-only snapshot of one thread. Services replace it after a successful save. */
@@ -20,8 +20,12 @@ public final class DiscussionThread {
     private final String title;
     private final ThreadType threadType;
     private final String location;
-    private final LocalDateTime eventTime;
-    private final String imagePath;
+    private final List<String> attachmentPaths;
+    private final LocalDateTime expirationTime;
+    private final boolean rewardOffered;
+    private final ThreadStatus status;
+    private final String completedBy;
+    private final LocalDateTime completionTime;
     private final Set<ItemTag> tags;
     private final LocalDateTime creationTime;
     private final HashMap<Long, Post> postMap;
@@ -29,28 +33,30 @@ public final class DiscussionThread {
 
     public DiscussionThread(long threadID, String authorID, String title,
                             LocalDateTime creationTime, long mainPostID, List<Post> posts,
-                            ThreadType threadType, String location, LocalDateTime eventTime,
-                            String imagePath, Set<ItemTag> tags) {
+                            ThreadType threadType, String location, List<String> attachmentPaths,
+                            Set<ItemTag> tags, LocalDateTime expirationTime, boolean rewardOffered,
+                            ThreadStatus status, String completedBy, LocalDateTime completionTime) {
         if (tags == null || tags.isEmpty() || new HashSet<>(tags).contains(null)) {
             throw new IllegalArgumentException("Select at least one tag; tags must not contain null.");
         }
         if (location == null || location.isBlank()) {
             throw new IllegalArgumentException("Location must not be blank.");
         }
-        if (eventTime == null) {
-            throw new IllegalArgumentException("Event time is required.");
+        if (attachmentPaths == null) {
+            throw new IllegalArgumentException("Attachment list is required; it may be empty.");
         }
-        if (imagePath == null || imagePath.isBlank()) {
-            throw new IllegalArgumentException("Image path must not be blank.");
-        }
-        // Validate the stored path only: the original image may have disappeared.
-        Path image = Path.of(imagePath);
-        if (!image.isAbsolute() || image.getFileName() == null) {
-            throw new IllegalArgumentException("Image path must be an absolute file path.");
-        }
-        String name = image.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (!name.endsWith(".jpg") && !name.endsWith(".jpeg") && !name.endsWith(".png")) {
-            throw new IllegalArgumentException("Image must have a JPG, JPEG or PNG extension.");
+        Set<String> uniquePaths = new HashSet<>();
+        for (String attachment : attachmentPaths) {
+            if (attachment == null || attachment.isBlank()) {
+                throw new IllegalArgumentException("Attachment paths must not be blank.");
+            }
+            Path path = Path.of(attachment);
+            Path folder = Path.of("threads", Long.toString(threadID));
+            if (path.isAbsolute() || !path.normalize().equals(path)
+                    || !folder.equals(path.getParent()) || attachment.contains("\\")
+                    || !uniquePaths.add(attachment)) {
+                throw new IllegalArgumentException("Each attachment must use a unique relative path inside its thread folder.");
+            }
         }
         if (threadType == null) {
             throw new IllegalArgumentException("Thread type is required.");
@@ -67,14 +73,35 @@ public final class DiscussionThread {
         if (creationTime == null || posts == null || posts.isEmpty()) {
             throw new IllegalArgumentException("A thread needs a creation time and posts.");
         }
+        if (expirationTime != null && !expirationTime.isAfter(creationTime)) {
+            throw new IllegalArgumentException("Expiration must be after thread creation.");
+        }
+        if (rewardOffered && threadType != ThreadType.LOST) {
+            throw new IllegalArgumentException("Only LOST threads can offer a reward.");
+        }
+        if (status == null || status == ThreadStatus.OVERDUE) {
+            throw new IllegalArgumentException("Saved status must be OPEN or COMPLETED.");
+        }
+        if (status == ThreadStatus.COMPLETED) {
+            if (completedBy == null || completedBy.isBlank() || completionTime == null
+                    || completionTime.isBefore(creationTime)) {
+                throw new IllegalArgumentException("A completed thread needs a completing user and a valid completion time.");
+            }
+        } else if (completedBy != null || completionTime != null) {
+            throw new IllegalArgumentException("An open thread cannot have completion details.");
+        }
 
         this.threadID = threadID;
         this.authorID = authorID;
         this.title = title;
         this.threadType = threadType;
         this.location = location;
-        this.eventTime = eventTime;
-        this.imagePath = imagePath;
+        this.attachmentPaths = new ArrayList<>(attachmentPaths);
+        this.expirationTime = expirationTime;
+        this.rewardOffered = rewardOffered;
+        this.status = status;
+        this.completedBy = completedBy;
+        this.completionTime = completionTime;
         this.tags = new HashSet<>(tags);
         this.creationTime = creationTime;
         this.postMap = new HashMap<>();
@@ -99,10 +126,13 @@ public final class DiscussionThread {
 
         // The same validation protects constructed threads and records loaded from disk.
         for (Post post : postMap.values()) {
-            if (post.getThreadID() != threadID || !authorID.equals(post.getAuthorID())) {
-                throw new IllegalArgumentException("Every post must belong to this thread and author.");
+            if (post.getThreadID() != threadID) {
+                throw new IllegalArgumentException("Every post must belong to this thread.");
             }
             if (post == mainPost) {
+                if (!authorID.equals(post.getAuthorID())) {
+                    throw new IllegalArgumentException("The main post must belong to the thread creator.");
+                }
                 continue;
             }
             Long parentID = post.getParentPostID();
@@ -133,12 +163,41 @@ public final class DiscussionThread {
         return location;
     }
 
-    public LocalDateTime getEventTime() {
-        return eventTime;
+    /** Relative to the storage data root, using portable forward slashes. */
+    public String getDirectory() {
+        return "threads/" + threadID;
     }
 
-    public String getImagePath() {
-        return imagePath;
+    public List<String> getAttachmentPaths() {
+        return new ArrayList<>(attachmentPaths);
+    }
+
+    public LocalDateTime getExpirationTime() {
+        return expirationTime;
+    }
+
+    public boolean isRewardOffered() {
+        return rewardOffered;
+    }
+
+    public ThreadStatus getStatus() {
+        return status;
+    }
+
+    public ThreadStatus getStatus(LocalDateTime now) {
+        if (status == ThreadStatus.COMPLETED) {
+            return status;
+        }
+        return expirationTime != null && !now.isBefore(expirationTime)
+                ? ThreadStatus.OVERDUE : ThreadStatus.OPEN;
+    }
+
+    public String getCompletedBy() {
+        return completedBy;
+    }
+
+    public LocalDateTime getCompletionTime() {
+        return completionTime;
     }
 
     public LocalDateTime getCreationTime() {
@@ -173,6 +232,28 @@ public final class DiscussionThread {
         List<Post> posts = getPosts();
         posts.add(post);
         return new DiscussionThread(threadID, authorID, title, creationTime,
-                mainPost.getPostID(), posts, threadType, location, eventTime, imagePath, tags);
+                mainPost.getPostID(), posts, threadType, location, attachmentPaths, tags,
+                expirationTime, rewardOffered, status, completedBy, completionTime);
+    }
+
+    public DiscussionThread withExpirationTime(LocalDateTime expiration) {
+        return new DiscussionThread(threadID, authorID, title, creationTime,
+                mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
+                expiration, rewardOffered, status, completedBy, completionTime);
+    }
+
+    public DiscussionThread withRewardOffered(boolean offered) {
+        return new DiscussionThread(threadID, authorID, title, creationTime,
+                mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
+                expirationTime, offered, status, completedBy, completionTime);
+    }
+
+    public DiscussionThread withCompletion(String userID, LocalDateTime time) {
+        if (status == ThreadStatus.COMPLETED) {
+            throw new IllegalStateException("A completed thread cannot be completed again.");
+        }
+        return new DiscussionThread(threadID, authorID, title, creationTime,
+                mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
+                expirationTime, rewardOffered, ThreadStatus.COMPLETED, userID, time);
     }
 }

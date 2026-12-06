@@ -1,7 +1,8 @@
 package lostfound.service;
 
-import lostfound.enums.ThreadType;
 import lostfound.enums.ItemTag;
+import lostfound.enums.ThreadStatus;
+import lostfound.enums.ThreadType;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
 import lostfound.model.User;
@@ -10,325 +11,302 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
-import java.util.Set;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ThreadServiceTest {
     @TempDir
-    Path dataDirectory;
-
-    private String imagePath;
-    private final LocalDateTime eventTime = LocalDateTime.of(2026, 12, 5, 16, 30);
-
-    private User administrator;
-    private Clock clock;
+    Path directory;
+    private StorageService storage;
+    private User creator;
+    private User other;
+    private User admin;
     private ThreadService service;
+    private final Clock clock = Clock.fixed(Instant.parse("2026-12-06T08:30:00Z"), ZoneOffset.UTC);
+    private final LocalDateTime createdAt = LocalDateTime.of(2026, 12, 6, 16, 30);
 
     @BeforeEach
     void setUp() throws IOException {
-        Path image = dataDirectory.resolve("测试 image.png");
-        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1, 1,
-                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", image.toFile());
-        imagePath = image.toAbsolutePath().toString();
-        administrator = new User("xb1145");
-        clock = Clock.fixed(Instant.parse("2026-12-05T02:00:00Z"), ZoneOffset.UTC);
-        service = reopen();
+        storage = new StorageService(directory);
+        UserService users = new UserService(storage);
+        creator = users.createUser("creator", "Creator");
+        other = users.createUser("other", "Helper");
+        admin = users.getUser("demo123");
+        service = new ThreadService(creator, storage, clock);
+    }
+
+    private DiscussionThread create() throws IOException {
+        return service.createThread("Lost umbrella", "蓝色 umbrella\nPlease help.",
+                ThreadType.LOST, "图书馆", List.of(), Set.of(ItemTag.DAILY_ITEM));
+    }
+
+    private ThreadService reopen(User user) throws IOException {
+        return new ThreadService(user, storage, clock);
     }
 
     @Test
-    void emptyStorageStartsWithNoThreads() {
-        assertTrue(service.listThreads().isEmpty());
+    void createsThreadFolderWithoutAttachmentsAndUsesOneCalendarMonth() throws IOException {
+        DiscussionThread thread = create();
+        assertEquals(createdAt, thread.getCreationTime());
+        assertEquals(createdAt.plusMonths(1), thread.getExpirationTime());
+        assertEquals(ThreadStatus.OPEN, service.getStatus(thread.getThreadID()));
+        assertFalse(thread.isRewardOffered());
+        assertEquals("threads/1", thread.getDirectory());
+        assertTrue(Files.exists(directory.resolve("threads/1/thread.properties")));
+        assertTrue(thread.getAttachmentPaths().isEmpty());
+        assertEquals(thread.getMainPost().getPostContent(), reopen(creator).getThread(1).getMainPost().getPostContent());
     }
 
     @Test
-    void createsMainPostAndPreservesUnicodeWhitespaceAndLineBreaks() throws IOException {
-        String title = "  Lost umbrella  ";
-        String text = "  蓝色雨伞\nNear the library.\r\nPlease reply!  ";
-        DiscussionThread created = service.createThread(title, text, ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        DiscussionThread restored = reopen().getThread(created.getThreadID());
-
-        assertEquals(title, restored.getTitle());
-        assertEquals(text, restored.getMainPost().getPostContent());
-        assertEquals(administrator.getNetID(), restored.getAuthorID());
-        assertEquals(administrator.getNetID(), restored.getMainPost().getAuthorID());
-        assertNull(restored.getMainPost().getParentPostID());
-        assertEquals(restored.getCreationTime(), restored.getMainPost().getCreationTime());
-        assertSame(restored.getMainPost(), restored.getPost(restored.getMainPost().getPostID()));
+    void defaultMonthClampsMonthEndAndUsesBeijingTime() throws IOException {
+        Clock january = Clock.fixed(Instant.parse("2027-01-31T08:30:00Z"), ZoneId.of("America/New_York"));
+        ThreadService tested = new ThreadService(creator, storage, january);
+        DiscussionThread thread = tested.createThread("Title", "Text", ThreadType.FOUND,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        assertEquals(LocalDateTime.of(2027, 1, 31, 16, 30), thread.getCreationTime());
+        assertEquals(LocalDateTime.of(2027, 2, 28, 16, 30), thread.getExpirationTime());
     }
 
     @Test
-    void repliesStayInCreationOrderEvenWhenTargetsAndTimesDoNotDefineOrder() throws IOException {
-        DiscussionThread thread = service.createThread("Umbrella", "Main post", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        long threadID = thread.getThreadID();
-        Post second = service.createPost(threadID, null, "Reply to main");
-        Post third = service.createPost(threadID, null, "Another reply to main");
-        Post fourth = service.createPost(threadID, second.getPostID(), "Reply to the second post");
+    void neverExpiresSurvivesReloadAndLateClocks() throws IOException {
+        DiscussionThread thread = service.createThread("Title", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM), null, false);
+        DiscussionThread restored = reopen(creator).getThread(thread.getThreadID());
+        assertNull(restored.getExpirationTime());
+        assertEquals(ThreadStatus.OPEN, restored.getStatus(createdAt.plusYears(10)));
+    }
 
-        List<Post> posts = reopen().getPosts(threadID);
-        assertEquals(List.of(thread.getMainPost().getPostID(), second.getPostID(),
-                third.getPostID(), fourth.getPostID()), postIDs(posts));
-        assertEquals(thread.getMainPost().getPostID(), second.getParentPostID().longValue());
-        assertEquals(second.getPostID(), posts.get(3).getParentPostID().longValue());
-        for (Post post : posts) {
-            assertEquals(LocalDateTime.of(2026, 12, 5, 10, 0), post.getCreationTime());
-            assertEquals(administrator.getNetID(), post.getAuthorID());
+    @Test
+    void sharedUserServiceMakesNewUsersAvailableDuringTheSession() throws IOException {
+        UserService users = new UserService(storage);
+        ThreadService tested = new ThreadService(creator, users, storage, clock);
+        DiscussionThread thread = tested.createThread("Title", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        users.createUser("newHelper", "Helper");
+        tested.completeThread(thread.getThreadID(), "newHelper", createdAt);
+        assertEquals("newHelper", tested.getThread(thread.getThreadID()).getCompletedBy());
+        assertEquals("Helper", tested.getUser("newHelper").getUsername());
+    }
+
+    @Test
+    void expirationIsAnOverdueLabelAndCreatorCanExtendOrRemoveIt() throws IOException {
+        DiscussionThread thread = create();
+        LocalDateTime expiration = thread.getExpirationTime();
+        ThreadService later = new ThreadService(creator, storage,
+                Clock.fixed(expiration.atZone(ZoneId.of("Asia/Shanghai")).toInstant(), ZoneOffset.UTC));
+        assertEquals(ThreadStatus.OVERDUE, later.getStatus(1));
+        assertEquals(ThreadStatus.OPEN, later.getThread(1).getStatus());
+        later.createPost(1, null, "Overdue threads still accept replies");
+        later.updateExpiration(1, expiration.plusMonths(1));
+        assertEquals(ThreadStatus.OPEN, later.getStatus(1));
+        later.updateExpiration(1, null);
+        assertNull(reopen(creator).getThread(1).getExpirationTime());
+    }
+
+    @ParameterizedTest
+    @EnumSource(ThreadType.class)
+    void creatorRecordsCompletingUserAndTimeAndCompletionIsPermanent(ThreadType type) throws IOException {
+        DiscussionThread thread = service.createThread("Title", "Text", type, "Library",
+                List.of(), Set.of(ItemTag.DAILY_ITEM));
+        ThreadService later = new ThreadService(creator, storage,
+                Clock.fixed(Instant.parse("2026-12-07T08:30:00Z"), ZoneOffset.UTC));
+        LocalDateTime completion = createdAt.plusHours(2);
+        DiscussionThread completed = later.completeThread(thread.getThreadID(), other.getNetID(), completion);
+        assertEquals(ThreadStatus.COMPLETED, completed.getStatus(createdAt.plusYears(1)));
+        assertEquals(other.getNetID(), completed.getCompletedBy());
+        assertEquals(completion, completed.getCompletionTime());
+        assertEquals(ThreadStatus.OPEN, thread.getStatus());
+        ThreadService restored = reopen(creator);
+        assertEquals(completion, restored.getThread(1).getCompletionTime());
+        assertThrows(IllegalStateException.class, () -> restored.updateExpiration(1, null));
+        assertThrows(IllegalStateException.class, () -> restored.updateRewardOffered(1, true));
+        assertThrows(IllegalStateException.class, () -> restored.completeThread(1, creator.getNetID(), createdAt));
+        restored.createPost(1, null, "Thank you");
+        assertEquals(ThreadStatus.COMPLETED, reopen(creator).getStatus(1));
+    }
+
+    @Test
+    void creatorMayCreditThemselvesAndCompleteAnOverdueThread() throws IOException {
+        DiscussionThread thread = create();
+        ThreadService later = new ThreadService(creator, storage,
+                Clock.fixed(Instant.parse("2027-02-06T08:30:00Z"), ZoneOffset.UTC));
+        later.completeThread(thread.getThreadID(), creator.getNetID(), later.now());
+        assertEquals(creator.getNetID(), reopen(creator).getThread(1).getCompletedBy());
+    }
+
+    @Test
+    void neitherNormalUsersNorAdminsOverrideCreatorPermissions() throws IOException {
+        create();
+        for (User user : List.of(other, admin)) {
+            ThreadService outsider = reopen(user);
+            assertFalse(outsider.isCreator(1));
+            assertThrows(IllegalArgumentException.class, () -> outsider.completeThread(1, user.getNetID(), createdAt));
+            assertThrows(IllegalArgumentException.class, () -> outsider.updateExpiration(1, null));
+            assertThrows(IllegalArgumentException.class, () -> outsider.updateRewardOffered(1, true));
+            assertThrows(IllegalArgumentException.class, () -> outsider.deleteThread(1));
         }
+        assertEquals(ThreadStatus.OPEN, reopen(creator).getStatus(1));
     }
 
     @Test
-    void rejectsMissingAndCrossThreadTargetsWithoutCreatingPosts() throws IOException {
-        DiscussionThread first = service.createThread("First", "Main one", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        DiscussionThread second = service.createThread("Second", "Main two", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
+    void rejectsUnknownCompletersAndInvalidCompletionTimes() throws IOException {
+        create();
+        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, "unknown", createdAt));
+        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, other.getNetID(), null));
+        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, other.getNetID(), createdAt.minusSeconds(1)));
+        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, other.getNetID(), createdAt.plusSeconds(1)));
+        assertEquals(ThreadStatus.OPEN, reopen(creator).getStatus(1));
+    }
 
-        assertThrows(IllegalArgumentException.class, () -> service.createPost(
-                first.getThreadID(), second.getMainPost().getPostID(), "Wrong thread"));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.createPost(first.getThreadID(), 999L, "Missing target"));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.createPost(first.getThreadID(), 0L, "Invalid target"));
-        assertEquals(1, reopen().getPosts(first.getThreadID()).size());
-        assertEquals(1, service.getPosts(second.getThreadID()).size());
+    @Test
+    void rejectsPastExpirationWithoutChangingTheThread() throws IOException {
+        create();
+        assertThrows(IllegalArgumentException.class, () -> service.updateExpiration(1, createdAt));
+        assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM), createdAt.minusSeconds(1), false));
+        assertEquals(createdAt.plusMonths(1), reopen(creator).getThread(1).getExpirationTime());
+        assertEquals(1, service.listThreads().size());
+    }
+
+    @Test
+    void rewardIsOptionalEditableAndOnlyForLostThreads() throws IOException {
+        DiscussionThread lost = create();
+        assertFalse(lost.isRewardOffered());
+        service.updateRewardOffered(1, true);
+        service.createPost(1, null, "Reply preserves reward");
+        assertTrue(reopen(creator).getThread(1).isRewardOffered());
+        service.updateRewardOffered(1, false);
+        DiscussionThread found = service.createThread("Found", "Text", ThreadType.FOUND,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        assertThrows(IllegalArgumentException.class, () -> service.updateRewardOffered(found.getThreadID(), true));
+        assertThrows(IllegalArgumentException.class, () -> service.createThread("Found", "Text", ThreadType.FOUND,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM), null, true));
+    }
+
+    @Test
+    void differentUsersMayReplyToEarlierPostsAndBrowseAllThreads() throws IOException {
+        DiscussionThread thread = create();
+        ThreadService helper = reopen(other);
+        Post first = helper.createPost(1, null, "I found it");
+        ThreadService owner = reopen(creator);
+        Post nested = owner.createPost(1, first.getPostID(), "Thank you");
+        DiscussionThread restored = reopen(admin).getThread(1);
+        assertEquals(other.getNetID(), restored.getPost(first.getPostID()).getAuthorID());
+        assertEquals(first.getPostID(), restored.getPost(nested.getPostID()).getParentPostID());
+        assertEquals(List.of(thread.getMainPost().getPostID(), first.getPostID(), nested.getPostID()),
+                restored.getPosts().stream().map(Post::getPostID).toList());
+        assertEquals(1, reopen(other).listThreads().size());
+    }
+
+    @Test
+    void rejectsMissingAndCrossThreadReplyTargets() throws IOException {
+        create();
+        DiscussionThread second = create();
+        assertThrows(IllegalArgumentException.class, () -> service.createPost(1, 999L, "Text"));
+        assertThrows(IllegalArgumentException.class, () -> service.createPost(1, second.getMainPost().getPostID(), "Text"));
+        assertThrows(IllegalArgumentException.class, () -> service.createPost(999, null, "Text"));
+        assertEquals(1, reopen(creator).getPosts(1).size());
     }
 
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "\t\n"})
-    void rejectsBlankInputWithoutChangingSavedData(String blank) throws IOException {
-        assertThrows(IllegalArgumentException.class, () -> service.createThread(blank, "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM)));
-        assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", blank, ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM)));
-        DiscussionThread thread = service.createThread("Valid", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.createPost(thread.getThreadID(), null, blank));
-        assertEquals(1, reopen().listThreads().size());
-        assertEquals(1, reopen().getPosts(thread.getThreadID()).size());
-    }
-
-    @Test
-    void rejectsMissingThreadForEveryOperationThatNeedsOne() {
-        assertThrows(IllegalArgumentException.class, () -> service.getThread(1));
-        assertThrows(IllegalArgumentException.class, () -> service.getPosts(1));
-        assertThrows(IllegalArgumentException.class, () -> service.createPost(1, null, "Reply"));
-        assertThrows(IllegalArgumentException.class, () -> service.deleteThread(1));
-        assertThrows(IllegalArgumentException.class, () -> service.getThread(-1));
-    }
-
-    @Test
-    void listChangesAndCandidateThreadChangesCannotModifyLiveState() throws IOException {
-        DiscussionThread thread = service.createThread("Title", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        service.listThreads().clear();
-        service.getPosts(thread.getThreadID()).clear();
-        thread.getPosts().clear();
-        Post proposed = new Post(100, thread.getThreadID(), administrator.getNetID(),
-                thread.getMainPost().getPostID(), "Unsaved", LocalDateTime.of(2026, 12, 5, 10, 0));
-        DiscussionThread candidate = thread.withPost(proposed);
-
-        assertEquals(2, candidate.getPosts().size());
-        assertEquals(1, service.listThreads().size());
-        assertEquals(1, service.getPosts(thread.getThreadID()).size());
-        assertEquals(1, reopen().getPosts(thread.getThreadID()).size());
-    }
-
-    @Test
-    void countersSurviveGapsAndReloadAboveLargestExistingID() throws IOException {
-        DiscussionThread first = service.createThread("One", "Main one", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        DiscussionThread second = service.createThread("Two", "Main two", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        service.deleteThread(first.getThreadID());
-        DiscussionThread third = service.createThread("Three", "Main three", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        ThreadService reopened = reopen();
-        DiscussionThread fourth = reopened.createThread("Four", "Main four", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        Post reply = reopened.createPost(second.getThreadID(), null, "Reply");
-
-        assertEquals(3, third.getThreadID());
-        assertEquals(4, fourth.getThreadID());
-        assertTrue(reply.getPostID() > fourth.getMainPost().getPostID());
-        assertEquals(List.of(second.getThreadID(), third.getThreadID(), fourth.getThreadID()),
-                threadIDs(reopened.listThreads()));
-    }
-
-    @Test
-    void wholeThreadDeletionPersistsAndDoesNotDeleteOtherThreads() throws IOException {
-        DiscussionThread first = service.createThread("First", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        service.createPost(first.getThreadID(), null, "Reply");
-        DiscussionThread second = service.createThread("Second", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        service.deleteThread(first.getThreadID());
-
-        assertFalse(Files.exists(dataDirectory.resolve("threads/" + first.getThreadID() + ".properties")));
-        assertThrows(IllegalArgumentException.class, () -> reopen().getThread(first.getThreadID()));
-        assertEquals(second.getThreadID(), reopen().listThreads().get(0).getThreadID());
-    }
-
-    @Test
-    void deletedIDsMayBeReusedAfterRestartAsSpecified() throws IOException {
-        DiscussionThread first = service.createThread("First", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        service.deleteThread(first.getThreadID());
-        DiscussionThread newThread = reopen().createThread("New", "New main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        assertEquals(1, newThread.getThreadID());
-        assertEquals(1, newThread.getMainPost().getPostID());
-    }
-
-    @Test
-    void startupRejectsAChangedAdministratorWithoutOverwritingFiles() throws IOException {
-        DiscussionThread thread = service.createThread("Title", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        Path file = dataDirectory.resolve("threads/" + thread.getThreadID() + ".properties");
-        byte[] original = Files.readAllBytes(file);
-
-        assertThrows(IOException.class,
-                () -> new ThreadService(new User("other"), new StorageService(dataDirectory)));
-        assertArrayEquals(original, Files.readAllBytes(file));
-    }
-
-    @Test
-    void failedCreateReplyAndDeletionLeaveLiveAndSavedStateUnchanged() throws IOException {
-        FailingStorage storage = new FailingStorage(dataDirectory);
-        ThreadService tested = new ThreadService(administrator, storage, clock);
-
-        storage.failSave = true;
-        assertThrows(IOException.class, () -> tested.createThread("Title", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM)));
-        assertTrue(tested.listThreads().isEmpty());
-        assertTrue(reopen().listThreads().isEmpty());
-
-        storage.failSave = false;
-        DiscussionThread thread = tested.createThread("Title", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        Path file = dataDirectory.resolve("threads/" + thread.getThreadID() + ".properties");
-        byte[] original = Files.readAllBytes(file);
-        storage.failSave = true;
-        assertThrows(IOException.class, () -> tested.createPost(thread.getThreadID(), null, "Reply"));
-        assertSame(thread, tested.getThread(thread.getThreadID()));
-        assertEquals(1, tested.getPosts(thread.getThreadID()).size());
-        assertArrayEquals(original, Files.readAllBytes(file));
-
-        storage.failDelete = true;
-        assertThrows(IOException.class, () -> tested.deleteThread(thread.getThreadID()));
-        assertSame(thread, tested.getThread(thread.getThreadID()));
-        assertArrayEquals(original, Files.readAllBytes(file));
-        assertEquals(1, reopen().getPosts(thread.getThreadID()).size());
-    }
-
-    @Test
-    void realFileDeletionFailureLeavesLiveThreadPresent() throws IOException {
-        DiscussionThread thread = service.createThread("Title", "Main", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        Path file = dataDirectory.resolve("threads/" + thread.getThreadID() + ".properties");
-        Files.delete(file);
-        Files.createDirectory(file);
-        Files.writeString(file.resolve("blocker.txt"), "A nonempty directory cannot be deleted as a file.");
-
-        assertThrows(IOException.class, () -> service.deleteThread(thread.getThreadID()));
-        assertSame(thread, service.getThread(thread.getThreadID()));
-    }
-
-    @ParameterizedTest
-    @EnumSource(ThreadType.class)
-    void typeSurvivesRepliesReloadAndDeletion(ThreadType type) throws IOException {
-        DiscussionThread thread = service.createThread("Title", "Main", type, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        assertEquals(type, thread.getThreadType());
-        service.createPost(thread.getThreadID(), null, "Reply");
-        assertEquals(type, service.getThread(thread.getThreadID()).getThreadType());
-        assertEquals(1, thread.getPosts().size());
-        ThreadService restored = reopen();
-        assertEquals(type, restored.getThread(thread.getThreadID()).getThreadType());
-        assertEquals(2, restored.getPosts(thread.getThreadID()).size());
-        assertEquals(List.of(thread.getThreadID()), threadIDs(restored.listThreadsByType(type)));
-        restored.deleteThread(thread.getThreadID());
-        assertTrue(restored.listThreadsByType(type).isEmpty());
-        assertTrue(reopen().listThreadsByType(type).isEmpty());
-    }
-
-    @Test
-    void filtersMixedTypesInIDOrderAndReturnsIndependentLists() throws IOException {
-        DiscussionThread first = service.createThread("Lost keys", "Keys", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        DiscussionThread second = service.createThread("Found bag", "Bag", ThreadType.FOUND, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        DiscussionThread third = service.createThread("Lost card", "Card", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        DiscussionThread fourth = service.createThread("Found book", "Book", ThreadType.FOUND, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        assertEquals(List.of(first.getThreadID(), third.getThreadID()),
-                threadIDs(service.listThreadsByType(ThreadType.LOST)));
-        assertEquals(List.of(second.getThreadID(), fourth.getThreadID()),
-                threadIDs(service.listThreadsByType(ThreadType.FOUND)));
-        assertEquals(List.of(first.getThreadID(), second.getThreadID(), third.getThreadID(),
-                fourth.getThreadID()), threadIDs(service.listThreads()));
-        service.listThreadsByType(ThreadType.LOST).clear();
-        assertEquals(2, service.listThreadsByType(ThreadType.LOST).size());
-        assertEquals(4, reopen().listThreads().size());
-    }
-
-    @Test
-    void noMatchingTypeReturnsEmptyList() throws IOException {
-        assertTrue(service.listThreadsByType(ThreadType.LOST).isEmpty());
-        assertTrue(service.listThreadsByType(ThreadType.FOUND).isEmpty());
-        service.createThread("Lost keys", "Keys", ThreadType.LOST, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        assertTrue(service.listThreadsByType(ThreadType.FOUND).isEmpty());
-    }
-
-    @Test
-    void rejectsNullTypeWithoutChangingStateOrConsumingIDs() throws IOException {
-        assertThrows(IllegalArgumentException.class,
-                () -> service.createThread("Title", "Main", null, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM)));
-        assertThrows(IllegalArgumentException.class, () -> service.listThreadsByType(null));
+    void rejectsBlankTextBeforeSaving(String blank) throws IOException {
+        assertThrows(IllegalArgumentException.class, () -> service.createThread(blank, "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM)));
+        assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", blank, ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM)));
+        assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", "Text", ThreadType.LOST,
+                blank, List.of(), Set.of(ItemTag.DAILY_ITEM)));
         assertTrue(service.listThreads().isEmpty());
-        assertTrue(reopen().listThreads().isEmpty());
-        DiscussionThread thread = service.createThread("Title", "Main", ThreadType.FOUND, "Library 图书馆", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM));
-        assertEquals(1, thread.getThreadID());
-        assertThrows(IllegalArgumentException.class, () -> new DiscussionThread(
-                thread.getThreadID(), thread.getAuthorID(), thread.getTitle(),
-                thread.getCreationTime(), thread.getMainPost().getPostID(), thread.getPosts(), null, "Library", eventTime, imagePath, Set.of(ItemTag.DAILY_ITEM)));
+        assertEquals(1, create().getThreadID());
+        assertThrows(IllegalArgumentException.class, () -> service.createPost(1, null, blank));
     }
 
-    private ThreadService reopen() throws IOException {
-        return new ThreadService(administrator, new StorageService(dataDirectory), clock);
+    @Test
+    void listAndSnapshotCollectionsAreIndependent() throws IOException {
+        DiscussionThread original = create();
+        service.listThreads().clear();
+        original.getTags().clear();
+        original.getPosts().clear();
+        original.getAttachmentPaths().add("threads/1/fake.txt");
+        service.createPost(1, null, "Reply");
+        assertEquals(1, original.getPosts().size());
+        assertEquals(2, service.getPosts(1).size());
+        assertEquals(Set.of(ItemTag.DAILY_ITEM), service.getThread(1).getTags());
+        assertTrue(service.getThread(1).getAttachmentPaths().isEmpty());
     }
 
-    private List<Long> postIDs(List<Post> posts) {
-        List<Long> ids = new ArrayList<>();
-        for (Post post : posts) {
-            ids.add(post.getPostID());
-        }
-        return ids;
+    @Test
+    void countersHandleDeletionGapsAndRestart() throws IOException {
+        create();
+        DiscussionThread second = create();
+        service.deleteThread(1);
+        DiscussionThread third = reopen(creator).createThread("Third", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        assertEquals(3, third.getThreadID());
+        assertTrue(third.getMainPost().getPostID() > second.getMainPost().getPostID());
+        assertEquals(List.of(2L, 3L), reopen(creator).listThreads().stream().map(DiscussionThread::getThreadID).toList());
     }
 
-    private List<Long> threadIDs(List<DiscussionThread> threads) {
-        List<Long> ids = new ArrayList<>();
-        for (DiscussionThread thread : threads) {
-            ids.add(thread.getThreadID());
-        }
-        return ids;
+    @Test
+    void storageFailuresKeepSnapshotsAndDiskUnchanged() throws IOException {
+        FailingStorage failing = new FailingStorage(directory);
+        ThreadService tested = new ThreadService(creator, failing, clock);
+        failing.failSave = true;
+        assertThrows(IOException.class, () -> tested.createThread("Title", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM)));
+        assertFalse(Files.exists(directory.resolve("threads/1")));
+        assertTrue(tested.listThreads().isEmpty());
+        failing.failSave = false;
+        DiscussionThread original = tested.createThread("Title", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        byte[] before = Files.readAllBytes(directory.resolve("threads/1/thread.properties"));
+        failing.failSave = true;
+        assertThrows(IOException.class, () -> tested.createPost(1, null, "Reply"));
+        assertThrows(IOException.class, () -> tested.updateExpiration(1, null));
+        assertThrows(IOException.class, () -> tested.updateRewardOffered(1, true));
+        assertThrows(IOException.class, () -> tested.completeThread(1, other.getNetID(), createdAt));
+        assertSame(original, tested.getThread(1));
+        assertArrayEquals(before, Files.readAllBytes(directory.resolve("threads/1/thread.properties")));
+        failing.failDelete = true;
+        assertThrows(IOException.class, () -> tested.deleteThread(1));
+        assertSame(original, tested.getThread(1));
+        assertEquals(1, reopen(creator).listThreads().size());
     }
 
-    // A test-only subclass simulates a disk error without changing production code.
-    private static class FailingStorage extends StorageService {
+    private static final class FailingStorage extends StorageService {
         private boolean failSave;
         private boolean failDelete;
 
-        FailingStorage(Path dataDirectory) {
-            super(dataDirectory);
+        FailingStorage(Path directory) {
+            super(directory);
         }
 
         @Override
         public void saveThread(DiscussionThread thread) throws IOException {
-            if (failSave) {
-                throw new IOException("Simulated write failure.");
-            }
+            if (failSave) throw new IOException("Simulated disk failure");
             super.saveThread(thread);
         }
 
         @Override
-        public void deleteThread(long threadID) throws IOException {
-            if (failDelete) {
-                throw new IOException("Simulated deletion failure.");
-            }
-            super.deleteThread(threadID);
+        public void deleteThread(long id) throws IOException {
+            if (failDelete) throw new IOException("Simulated deletion failure");
+            super.deleteThread(id);
         }
     }
 }

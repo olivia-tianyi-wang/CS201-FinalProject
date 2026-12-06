@@ -2,22 +2,22 @@ package lostfound.ui;
 
 import lostfound.enums.ItemTag;
 import lostfound.model.DiscussionThread;
+import lostfound.service.ThreadService;
 import javax.swing.*;
 import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.image.BufferedImage;
-import java.io.File;
 import java.io.IOException;
 
 /** Displays one backend snapshot; the window supplies the details action. */
 final class ThreadCard extends JPanel {
     static final int CARD_MIN_HEIGHT = 370;
 
-    ThreadCard(DiscussionThread thread, Runnable openDetails, Runnable openReplies) {
+    ThreadCard(DiscussionThread thread, ThreadService service, Runnable openDetails, Runnable openReplies) {
         super(new BorderLayout(0, 12));
         setOpaque(false);
         setBorder(new RoundedBorder(Color.WHITE, UiStyle.BORDER, 14));
-        add(imageLabel(thread.getImagePath()), BorderLayout.NORTH);
+        add(imageLabel(thread, service), BorderLayout.NORTH);
 
         JPanel text = new JPanel();
         text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
@@ -36,9 +36,13 @@ final class ThreadCard extends JPanel {
         location.setForeground(new Color(0x64748B));
         text.add(location);
         text.add(Box.createVerticalStrut(6));
-        JLabel date = label("Date: " + thread.getEventTime().toLocalDate());
-        date.setForeground(new Color(0x64748B));
-        text.add(date);
+        JLabel state = label("Status: " + thread.getStatus(service.now()));
+        state.setForeground(new Color(0x64748B));
+        text.add(state);
+        text.add(label(thread.getExpirationTime() == null ? "Never expires"
+                : "Expires: " + thread.getExpirationTime().format(
+                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
+        if (thread.isRewardOffered()) text.add(label("Reward offered"));
         text.add(Box.createVerticalStrut(8));
         JPanel tagLabels = new JPanel(new GridLayout(0, 1, 0, 4));
         for (ItemTag tag : ItemTag.values()) {
@@ -101,23 +105,26 @@ final class ThreadCard extends JPanel {
         return badge;
     }
 
-    private JLabel imageLabel(String path) {
+    private JLabel imageLabel(DiscussionThread thread, ThreadService service) {
         JLabel label = new JLabel("No image available", SwingConstants.CENTER);
         label.setPreferredSize(new Dimension(260, 145));
         label.setOpaque(true);
         label.setBackground(new Color(0xF5F7FA));
         label.setForeground(new Color(0x64748B));
-        try {
-            BufferedImage image = ImageIO.read(new File(path));
-            if (image != null) {
-                double scale = Math.min(260.0 / image.getWidth(), 145.0 / image.getHeight());
-                label.setIcon(new ImageIcon(image.getScaledInstance(
-                        Math.max(1, (int) (image.getWidth() * scale)),
-                        Math.max(1, (int) (image.getHeight() * scale)), Image.SCALE_SMOOTH)));
-                label.setText("");
+        for (String path : thread.getAttachmentPaths()) {
+            try {
+                BufferedImage image = ImageIO.read(service.resolveAttachment(path).toFile());
+                if (image != null) {
+                    double scale = Math.min(260.0 / image.getWidth(), 145.0 / image.getHeight());
+                    label.setIcon(new ImageIcon(image.getScaledInstance(
+                            Math.max(1, (int) (image.getWidth() * scale)),
+                            Math.max(1, (int) (image.getHeight() * scale)), Image.SCALE_SMOOTH)));
+                    label.setText("");
+                    break;
+                }
+            } catch (IOException | SecurityException error) {
+                // Non-image or missing attachments do not prevent browsing a thread.
             }
-        } catch (IOException | SecurityException error) {
-            // Saved image paths may point to files that have since been moved.
         }
         return label;
     }

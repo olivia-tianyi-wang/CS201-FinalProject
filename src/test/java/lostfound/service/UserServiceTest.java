@@ -1,0 +1,103 @@
+package lostfound.service;
+
+import lostfound.model.User;
+import lostfound.storage.StorageService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class UserServiceTest {
+    @TempDir
+    Path directory;
+
+    @Test
+    void bootstrapsOnlyTheExplicitTestAdminAndPersistsIt() throws IOException {
+        StorageService storage = new StorageService(directory);
+        UserService users = new UserService(storage);
+        assertEquals(1, users.listUsers().size());
+        User admin = users.getUser("demo123");
+        assertEquals("Test Admin", admin.getUsername());
+        assertTrue(admin.isAdmin());
+        assertTrue(Files.exists(directory.resolve("users/demo123.properties")));
+        assertEquals("Test Admin", new UserService(storage).getUser("demo123").getUsername());
+    }
+
+    @Test
+    void newUsersDefaultToNormalAndDisplayNamesMayRepeat() throws IOException {
+        UserService users = new UserService(new StorageService(directory));
+        User first = users.createUser("student1", "同学");
+        User second = users.createUser("student2", "同学");
+        assertFalse(first.isAdmin());
+        assertFalse(second.isAdmin());
+        assertFalse(new User("student3", "Test Admin").isAdmin());
+        assertEquals("同学", new UserService(new StorageService(directory)).getUser("student2").getUsername());
+        users.listUsers().clear();
+        assertEquals(3, users.listUsers().size());
+    }
+
+    @Test
+    void duplicateNetIDsDoNotOverwriteAUser() throws IOException {
+        UserService users = new UserService(new StorageService(directory));
+        users.createUser("student1", "Original");
+        assertThrows(IllegalArgumentException.class, () -> users.createUser("student1", "Replacement"));
+        assertThrows(IllegalArgumentException.class, () -> users.createUser("STUDENT1", "Replacement"));
+        assertEquals("Original", new UserService(new StorageService(directory)).getUser("student1").getUsername());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "../student", "student/name", "student\\name"})
+    void rejectsInvalidUserIDs(String id) throws IOException {
+        UserService users = new UserService(new StorageService(directory));
+        assertThrows(IllegalArgumentException.class, () -> users.createUser(id, "Name"));
+        assertEquals(1, users.listUsers().size());
+    }
+
+    @Test
+    void rejectsBlankNamesAndUnknownUsers() throws IOException {
+        UserService users = new UserService(new StorageService(directory));
+        assertThrows(IllegalArgumentException.class, () -> users.createUser("student", " "));
+        assertThrows(IllegalArgumentException.class, () -> users.getUser("missing"));
+    }
+
+    @Test
+    void loadingNeverPromotesASavedNormalUser() throws IOException {
+        StorageService storage = new StorageService(directory);
+        storage.saveUser(new User("demo123", "Custom name"));
+        User restored = new UserService(storage).getUser("demo123");
+        assertFalse(restored.isAdmin());
+        assertEquals("Custom name", restored.getUsername());
+    }
+
+    @Test
+    void invalidPrivilegeDataIsRejectedWithoutBeingOverwritten() throws IOException {
+        Path users = Files.createDirectories(directory.resolve("users"));
+        Path file = users.resolve("student.properties");
+        Files.writeString(file, "netID=student\nusername=Name\nisAdmin=maybe\n");
+        byte[] before = Files.readAllBytes(file);
+        assertThrows(IOException.class, () -> new UserService(new StorageService(directory)));
+        assertArrayEquals(before, Files.readAllBytes(file));
+    }
+
+    @Test
+    void failedUserSaveDoesNotPublishTheUser() throws IOException {
+        StorageService storage = new StorageService(directory) {
+            @Override
+            public void saveUser(User user) throws IOException {
+                if (!user.getNetID().equals("demo123")) throw new IOException("Disk failure");
+                super.saveUser(user);
+            }
+        };
+        UserService users = new UserService(storage);
+        assertThrows(IOException.class, () -> users.createUser("student", "Name"));
+        assertThrows(IllegalArgumentException.class, () -> users.getUser("student"));
+        assertFalse(Files.exists(directory.resolve("users/student.properties")));
+    }
+}

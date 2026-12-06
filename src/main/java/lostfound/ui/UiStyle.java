@@ -49,6 +49,16 @@ public final class UiStyle {
                 ((RoundedBorder) component.getBorder()).paintBackground(component, graphics);
                 super.paint(graphics, component);
             }
+
+            @Override
+            protected void paintText(Graphics graphics, JComponent component, Rectangle textRect, String text) {
+                if (component.isEnabled()) {
+                    super.paintText(graphics, component, textRect, text);
+                } else {
+                    graphics.setColor(new Color(0x94A3B8));
+                    graphics.drawString(text, textRect.x, textRect.y + graphics.getFontMetrics().getAscent());
+                }
+            }
         });
         button.setOpaque(false);
         button.setContentAreaFilled(false);

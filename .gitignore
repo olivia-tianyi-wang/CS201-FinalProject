@@ -4,6 +4,7 @@
 # Personal runtime records; retain the directory placeholders.
 /data/**/*.properties
 /data/**/*.tmp
+/data/threads/*/
 
 # Local IDE settings.
 /.idea/

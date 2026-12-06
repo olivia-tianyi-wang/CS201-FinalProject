@@ -2,8 +2,10 @@ package lostfound.storage;
 
 import lostfound.enums.ThreadType;
 import lostfound.enums.ItemTag;
+import lostfound.enums.ThreadStatus;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
+import lostfound.model.User;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -21,17 +23,95 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Stream;
 
-/** Stores one complete thread per UTF-8 Properties file. */
+/** Stores users and complete thread folders under one movable data root. */
 public class StorageService {
+    private final Path dataDirectory;
     private final Path threadDirectory;
+    private final Path userDirectory;
 
     /** dataDirectory is the data root; thread files go in its threads subdirectory. */
     public StorageService(Path dataDirectory) {
         if (dataDirectory == null) {
             throw new IllegalArgumentException("Data directory is required.");
         }
-        this.threadDirectory = dataDirectory.toAbsolutePath().normalize().resolve("threads");
+        this.dataDirectory = dataDirectory.normalize();
+        this.threadDirectory = this.dataDirectory.resolve("threads");
+        this.userDirectory = this.dataDirectory.resolve("users");
+    }
+
+    /** Resolve a stored reference only when reading or opening an attachment. */
+    public Path resolveAttachment(String relativePath) {
+        Path path = Path.of(relativePath);
+        if (path.isAbsolute() || !path.normalize().equals(path)
+                || path.getNameCount() != 3 || !path.getName(0).toString().equals("threads")
+                || !path.getName(1).toString().matches("[1-9][0-9]*")
+                || relativePath.contains("\\")) {
+            throw new IllegalArgumentException("Invalid relative attachment path.");
+        }
+        return dataDirectory.resolve(path);
+    }
+
+    public List<User> loadUsers() throws IOException {
+        List<User> users = new ArrayList<>();
+        if (Files.notExists(userDirectory)) {
+            return users;
+        }
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(userDirectory, "*.properties")) {
+            for (Path file : files) {
+                try {
+                    Properties properties = readProperties(file);
+                    String admin = required(properties, "isAdmin");
+                    if (!admin.equals("true") && !admin.equals("false")) {
+                        throw new IllegalArgumentException("isAdmin must be true or false.");
+                    }
+                    User user = new User(required(properties, "netID"),
+                            required(properties, "username"), Boolean.parseBoolean(admin));
+                    if (!file.getFileName().toString().equals(user.getNetID() + ".properties")) {
+                        throw new IllegalArgumentException("Filename must match the NetID.");
+                    }
+                    users.add(user);
+                } catch (IllegalArgumentException error) {
+                    throw new IOException("Invalid saved user: " + file + ". " + error.getMessage(), error);
+                }
+            }
+        }
+        users.sort(Comparator.comparing(User::getNetID));
+        return users;
+    }
+
+    public void saveUser(User user) throws IOException {
+        Properties properties = new Properties();
+        properties.setProperty("netID", user.getNetID());
+        properties.setProperty("username", user.getUsername());
+        properties.setProperty("isAdmin", Boolean.toString(user.isAdmin()));
+        saveProperties(userDirectory.resolve(user.getNetID() + ".properties"), properties);
+    }
+
+    /** Create the folder, copy attachments, then save metadata. Roll back failed creation. */
+    public void createThread(DiscussionThread thread, List<Path> sources) throws IOException {
+        if (sources.size() != thread.getAttachmentPaths().size()) {
+            throw new IllegalArgumentException("Each attachment needs a source file.");
+        }
+        Files.createDirectories(threadDirectory);
+        Path folder = threadDirectory.resolve(Long.toString(thread.getThreadID()));
+        Files.createDirectory(folder);
+        try {
+            List<String> paths = thread.getAttachmentPaths();
+            for (int i = 0; i < sources.size(); i++) {
+                Files.copy(sources.get(i), resolveAttachment(paths.get(i)));
+            }
+            saveThread(thread);
+        } catch (IOException | RuntimeException error) {
+            try {
+                removeFolder(folder);
+            } catch (IOException cleanupError) {
+                error.addSuppressed(cleanupError);
+            }
+            throw error;
+        }
     }
 
     public List<DiscussionThread> loadThreads() throws IOException {
@@ -42,9 +122,16 @@ public class StorageService {
 
         Set<Long> threadIDs = new HashSet<>();
         Set<Long> postIDs = new HashSet<>();
-        // The filter ignores .gitkeep and incomplete temporary files.
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(threadDirectory, "*.properties")) {
-            for (Path file : files) {
+        // Only numeric thread folders are records; placeholders and deletion remnants are ignored.
+        try (DirectoryStream<Path> folders = Files.newDirectoryStream(threadDirectory)) {
+            for (Path folder : folders) {
+                if (folder.getFileName().toString().endsWith(".properties")) {
+                    throw new IOException("Legacy thread data found. v0.3.0 requires fresh data: " + folder);
+                }
+                if (!folder.getFileName().toString().matches("[1-9][0-9]*")) {
+                    continue;
+                }
+                Path file = folder.resolve("thread.properties");
                 DiscussionThread thread = readThread(file);
                 if (!threadIDs.add(thread.getThreadID())) {
                     throw new IOException("Duplicate thread ID in saved data: " + thread.getThreadID());
@@ -65,15 +152,17 @@ public class StorageService {
         if (thread == null) {
             throw new IllegalArgumentException("Thread is required.");
         }
-        Properties properties = toProperties(thread);
-        Files.createDirectories(threadDirectory);
-        Path target = threadFile(thread.getThreadID());
-        Path temporary = Files.createTempFile(threadDirectory, thread.getThreadID() + "-", ".tmp");
+        saveProperties(threadFile(thread.getThreadID()), toProperties(thread));
+    }
+
+    private void saveProperties(Path target, Properties properties) throws IOException {
+        Files.createDirectories(target.getParent());
+        Path temporary = Files.createTempFile(target.getParent(), "record-", ".tmp");
 
         try {
             // Closing the writer completes the temporary file before replacement.
             try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                properties.store(writer, "Lost-and-found thread " + thread.getThreadID());
+                properties.store(writer, "Lost-and-found v0.3.0");
             }
             // Atomic replacement exposes either the old complete file or the new one.
             // If the filesystem cannot do this, IOException reaches the caller.
@@ -85,25 +174,51 @@ public class StorageService {
     }
 
     public void deleteThread(long threadID) throws IOException {
-        Files.deleteIfExists(threadFile(threadID));
+        Path folder = threadFile(threadID).getParent();
+        // Rename first so a failed cleanup cannot leave a half-deleted visible record.
+        Path deleted = threadDirectory.resolve(".deleted-" + threadID + "-" + UUID.randomUUID());
+        Files.move(folder, deleted, StandardCopyOption.ATOMIC_MOVE);
+        try {
+            removeFolder(deleted);
+        } catch (IOException error) {
+            // Logical deletion succeeded. A locked file may leave an ignored cleanup folder.
+        }
+    }
+
+    private void removeFolder(Path folder) throws IOException {
+        try (Stream<Path> paths = Files.walk(folder)) {
+            List<Path> entries = paths.sorted(Comparator.reverseOrder()).toList();
+            for (Path entry : entries) {
+                Files.delete(entry);
+            }
+        }
     }
 
     private Path threadFile(long threadID) {
         if (threadID <= 0) {
             throw new IllegalArgumentException("Thread ID must be positive.");
         }
-        return threadDirectory.resolve(threadID + ".properties");
+        return threadDirectory.resolve(Long.toString(threadID)).resolve("thread.properties");
     }
 
     private Properties toProperties(DiscussionThread thread) {
         Properties properties = new Properties();
+        properties.setProperty("formatVersion", "0.3.0");
         properties.setProperty("threadID", Long.toString(thread.getThreadID()));
         properties.setProperty("authorID", thread.getAuthorID());
         properties.setProperty("title", thread.getTitle());
         properties.setProperty("threadType", thread.getThreadType().name());
         properties.setProperty("location", thread.getLocation());
-        properties.setProperty("eventTime", thread.getEventTime().toString());
-        properties.setProperty("imagePath", thread.getImagePath());
+        properties.setProperty("expirationTime", optionalTime(thread.getExpirationTime()));
+        properties.setProperty("rewardOffered", Boolean.toString(thread.isRewardOffered()));
+        properties.setProperty("status", thread.getStatus().name());
+        properties.setProperty("completedBy", thread.getCompletedBy() == null ? "" : thread.getCompletedBy());
+        properties.setProperty("completionTime", optionalTime(thread.getCompletionTime()));
+        List<String> attachments = thread.getAttachmentPaths();
+        properties.setProperty("attachmentCount", Integer.toString(attachments.size()));
+        for (int i = 0; i < attachments.size(); i++) {
+            properties.setProperty("attachments." + i, attachments.get(i));
+        }
         List<String> tagNames = new ArrayList<>();
         Set<ItemTag> tags = thread.getTags();
         for (ItemTag tag : ItemTag.values()) {
@@ -131,22 +246,36 @@ public class StorageService {
     }
 
     private DiscussionThread readThread(Path file) throws IOException {
-        Properties properties = new Properties();
         try {
-            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-                properties.load(reader);
+            Properties properties = readProperties(file);
+            if (!required(properties, "formatVersion").equals("0.3.0")) {
+                throw new IllegalArgumentException("Unsupported thread format; use fresh v0.3.0 data.");
             }
 
             long threadID = positiveID(required(properties, "threadID"));
-            if (!file.getFileName().toString().equals(threadID + ".properties")) {
-                throw new IllegalArgumentException("Filename must match the thread ID.");
+            if (!file.getParent().getFileName().toString().equals(Long.toString(threadID))) {
+                throw new IllegalArgumentException("Folder name must match the thread ID.");
             }
             String authorID = required(properties, "authorID");
             String title = required(properties, "title");
             ThreadType threadType = ThreadType.valueOf(required(properties, "threadType"));
             String location = required(properties, "location");
-            LocalDateTime eventTime = LocalDateTime.parse(required(properties, "eventTime"));
-            String imagePath = required(properties, "imagePath");
+            LocalDateTime expirationTime = parseOptionalTime(required(properties, "expirationTime"));
+            String reward = required(properties, "rewardOffered");
+            if (!reward.equals("true") && !reward.equals("false")) {
+                throw new IllegalArgumentException("rewardOffered must be true or false.");
+            }
+            ThreadStatus status = ThreadStatus.valueOf(required(properties, "status"));
+            String completedBy = required(properties, "completedBy");
+            LocalDateTime completionTime = parseOptionalTime(required(properties, "completionTime"));
+            int count = Integer.parseInt(required(properties, "attachmentCount"));
+            if (count < 0) {
+                throw new IllegalArgumentException("Attachment count cannot be negative.");
+            }
+            List<String> attachments = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                attachments.add(required(properties, "attachments." + i));
+            }
             Set<ItemTag> tags = new HashSet<>();
             for (String name : required(properties, "tags").split(",", -1)) {
                 tags.add(ItemTag.valueOf(name));
@@ -173,11 +302,29 @@ public class StorageService {
 
             // The model also checks main-post, author and reply-reference integrity.
             return new DiscussionThread(threadID, authorID, title, creationTime,
-                    mainPostID, posts, threadType, location, eventTime, imagePath, tags);
+                    mainPostID, posts, threadType, location, attachments, tags, expirationTime,
+                    Boolean.parseBoolean(reward), status, completedBy.isEmpty() ? null : completedBy,
+                    completionTime);
         } catch (IllegalArgumentException | DateTimeException exception) {
             // Damaged files are storage errors. Never silently return an empty replacement.
             throw new IOException("Invalid saved thread: " + file + ". " + exception.getMessage(), exception);
         }
+    }
+
+    private Properties readProperties(Path file) throws IOException {
+        Properties properties = new Properties();
+        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        }
+        return properties;
+    }
+
+    private String optionalTime(LocalDateTime time) {
+        return time == null ? "" : time.toString();
+    }
+
+    private LocalDateTime parseOptionalTime(String value) {
+        return value.isEmpty() ? null : LocalDateTime.parse(value);
     }
 
     private Set<Long> savedPostIDs(Properties properties) {

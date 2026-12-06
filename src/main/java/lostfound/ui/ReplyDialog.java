@@ -99,7 +99,7 @@ final class ReplyDialog extends JDialog {
                 BorderFactory.createMatteBorder(0, 0, 1, 0, UiStyle.BORDER),
                 BorderFactory.createEmptyBorder(12, 8, 12, 8)));
         JPanel metadata = new JPanel(new BorderLayout(8, 0));
-        JLabel author = new JLabel(post.getAuthorID());
+        JLabel author = new JLabel(service.getUser(post.getAuthorID()).toString());
         author.putClientProperty("html.disable", true);
         author.setFont(author.getFont().deriveFont(Font.BOLD));
         author.setForeground(UiStyle.BLUE);

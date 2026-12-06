@@ -2,6 +2,7 @@ package lostfound.service;
 
 import lostfound.enums.ThreadType;
 import lostfound.enums.ItemTag;
+import lostfound.enums.ThreadStatus;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
 import lostfound.model.User;
@@ -9,7 +10,6 @@ import lostfound.storage.StorageService;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -22,26 +22,38 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Coordinates the single-user backend. Call it from one application thread. */
+/** Coordinates operations for a registered current user. Call from one application thread. */
 public final class ThreadService {
     private static final ZoneId BEIJING_ZONE = ZoneId.of("Asia/Shanghai");
-    private final User administrator;
+    private final User currentUser;
+    private final UserService users;
     private final StorageService storage;
     private final Clock clock;
     private final HashMap<Long, DiscussionThread> threadMap;
     private long nextThreadID;
     private long nextPostID;
 
-    public ThreadService(User administrator, StorageService storage) throws IOException {
-        this(administrator, storage, Clock.system(BEIJING_ZONE));
+    public ThreadService(User currentUser, StorageService storage) throws IOException {
+        this(currentUser, storage, Clock.system(BEIJING_ZONE));
     }
 
     /** A supplied Clock lets tests reproduce equal timestamps without waiting. */
-    public ThreadService(User administrator, StorageService storage, Clock clock) throws IOException {
-        if (administrator == null || storage == null || clock == null) {
-            throw new IllegalArgumentException("Administrator, storage and clock are required.");
+    public ThreadService(User currentUser, StorageService storage, Clock clock) throws IOException {
+        this(currentUser, new UserService(storage), storage, clock);
+    }
+
+    public ThreadService(User currentUser, UserService users, StorageService storage) throws IOException {
+        this(currentUser, users, storage, Clock.system(BEIJING_ZONE));
+    }
+
+    /** Sharing UserService makes newly registered users available in the same session. */
+    public ThreadService(User currentUser, UserService users, StorageService storage, Clock clock)
+            throws IOException {
+        if (currentUser == null || users == null || storage == null || clock == null) {
+            throw new IllegalArgumentException("Current user, user service, storage and clock are required.");
         }
-        this.administrator = administrator;
+        this.users = users;
+        this.currentUser = users.getUser(currentUser.getNetID());
         this.storage = storage;
         // Always generate publication times in Beijing, including with a test clock.
         this.clock = clock.withZone(BEIJING_ZONE);
@@ -50,18 +62,16 @@ public final class ThreadService {
         long largestThreadID = 0;
         long largestPostID = 0;
         for (DiscussionThread thread : storage.loadThreads()) {
-            if (!administrator.getNetID().equals(thread.getAuthorID())) {
-                throw new IOException("Saved data belongs to a different administrator: "
-                        + thread.getAuthorID());
+            requireSavedUser(thread.getAuthorID());
+            if (thread.getCompletedBy() != null) {
+                requireSavedUser(thread.getCompletedBy());
             }
             threadMap.put(thread.getThreadID(), thread);
             largestThreadID = Math.max(largestThreadID, thread.getThreadID());
             for (Post post : thread.getPosts()) {
+                requireSavedUser(post.getAuthorID());
                 largestPostID = Math.max(largestPostID, post.getPostID());
             }
-        }
-        if (largestThreadID == Long.MAX_VALUE || largestPostID == Long.MAX_VALUE) {
-            throw new IOException("Saved IDs have exhausted the numeric ID range.");
         }
         // Size is not a safe ID counter: deleting records creates gaps.
         nextThreadID = largestThreadID + 1;
@@ -69,34 +79,68 @@ public final class ThreadService {
     }
 
     public DiscussionThread createThread(String title, String mainPostText,
-                                         ThreadType threadType, String location, LocalDateTime eventTime,
-                                         String imagePath, Set<ItemTag> tags) throws IOException {
-        if (tags == null || tags.isEmpty() || new HashSet<>(tags).contains(null)) {
-            throw new IllegalArgumentException("Select at least one tag; tags must not contain null.");
+                                         ThreadType threadType, String location,
+                                         List<Path> attachments, Set<ItemTag> tags) throws IOException {
+        return createThread(title, mainPostText, threadType, location, attachments, tags, false);
+    }
+
+    public DiscussionThread createThread(String title, String mainPostText,
+                                         ThreadType threadType, String location,
+                                         List<Path> attachments, Set<ItemTag> tags, boolean rewardOffered)
+            throws IOException {
+        return createThread(title, mainPostText, threadType, location, attachments, tags,
+                null, rewardOffered, true);
+    }
+
+    /** A null expiration explicitly means never expires; attachments may be empty. */
+    public DiscussionThread createThread(String title, String mainPostText,
+                                         ThreadType threadType, String location, List<Path> attachments,
+                                         Set<ItemTag> tags, LocalDateTime expirationTime,
+                                         boolean rewardOffered) throws IOException {
+        return createThread(title, mainPostText, threadType, location, attachments, tags,
+                expirationTime, rewardOffered, false);
+    }
+
+    private DiscussionThread createThread(String title, String mainPostText,
+                                          ThreadType threadType, String location, List<Path> attachments,
+                                          Set<ItemTag> tags, LocalDateTime expirationTime,
+                                          boolean rewardOffered, boolean defaultExpiration) throws IOException {
+        if (attachments == null) {
+            throw new IllegalArgumentException("Attachment list is required; it may be empty.");
         }
-        if (threadType == null) {
-            throw new IllegalArgumentException("Thread type is required.");
+        List<Path> sources = new ArrayList<>(attachments);
+        List<String> paths = new ArrayList<>();
+        for (int i = 0; i < sources.size(); i++) {
+            Path source = sources.get(i);
+            if (source == null || !Files.isRegularFile(source) || !Files.isReadable(source)) {
+                throw new IllegalArgumentException("Each attachment must be an existing readable file.");
+            }
+            String name = source.getFileName().toString();
+            int dot = name.lastIndexOf('.');
+            String extension = dot > 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
+            paths.add("threads/" + nextThreadID + "/attachment-"
+                    + String.format(Locale.ROOT, "%03d", i + 1) + extension);
         }
-        requireText(title, "Thread title");
-        requireText(mainPostText, "Post content");
-        requireText(location, "Location");
-        if (eventTime == null) {
-            throw new IllegalArgumentException("Event time is required.");
+        LocalDateTime createdAt = now();
+        if (defaultExpiration) {
+            expirationTime = createdAt.plusMonths(1);
         }
-        String absoluteImagePath = requireImagePath(imagePath);
-        long threadID = allocateThreadID();
-        long postID = allocatePostID();
-        LocalDateTime createdAt = LocalDateTime.now(clock);
-        Post mainPost = new Post(postID, threadID, administrator.getNetID(), null,
+        if (expirationTime != null && !expirationTime.isAfter(createdAt)) {
+            throw new IllegalArgumentException("Expiration must be in the future, or choose never expires.");
+        }
+        Post mainPost = new Post(nextPostID, nextThreadID, currentUser.getNetID(), null,
                 mainPostText, createdAt);
         List<Post> posts = new ArrayList<>();
         posts.add(mainPost);
-        DiscussionThread thread = new DiscussionThread(threadID, administrator.getNetID(),
-                title, createdAt, postID, posts, threadType, location, eventTime, absoluteImagePath, tags);
+        DiscussionThread thread = new DiscussionThread(nextThreadID, currentUser.getNetID(),
+                title, createdAt, nextPostID, posts, threadType, location, paths, tags,
+                expirationTime, rewardOffered, ThreadStatus.OPEN, null, null);
 
-        storage.saveThread(thread);
+        storage.createThread(thread, sources);
         // Publish only after the complete thread has reached disk.
-        threadMap.put(threadID, thread);
+        threadMap.put(nextThreadID, thread);
+        nextThreadID++;
+        nextPostID++;
         return thread;
     }
 
@@ -161,39 +205,101 @@ public final class ThreadService {
                 ? currentThread.getMainPost().getPostID() : parentPostID;
         currentThread.getPost(targetID);
 
-        Post post = new Post(allocatePostID(), threadID, administrator.getNetID(),
-                targetID, postContent, LocalDateTime.now(clock));
+        Post post = new Post(nextPostID, threadID, currentUser.getNetID(),
+                targetID, postContent, now());
         DiscussionThread updatedThread = currentThread.withPost(post);
         storage.saveThread(updatedThread);
         // If saveThread throws, the original snapshot remains in threadMap.
         threadMap.put(threadID, updatedThread);
+        nextPostID++;
         return post;
     }
 
     public void deleteThread(long threadID) throws IOException {
-        getThread(threadID);
+        requireCreator(getThread(threadID));
         storage.deleteThread(threadID);
         // A failed file deletion must not make the thread disappear from memory.
         threadMap.remove(threadID);
     }
 
-    private String requireImagePath(String imagePath) {
-        requireText(imagePath, "Image path");
-        Path image;
+    public User getCurrentUser() {
+        return currentUser;
+    }
+
+    public List<User> listUsers() {
+        return users.listUsers();
+    }
+
+    public User getUser(String netID) {
+        return users.getUser(netID);
+    }
+
+    public LocalDateTime now() {
+        return LocalDateTime.now(clock).withNano(0);
+    }
+
+    public ThreadStatus getStatus(long threadID) {
+        return getThread(threadID).getStatus(now());
+    }
+
+    public Path resolveAttachment(String relativePath) {
+        return storage.resolveAttachment(relativePath);
+    }
+
+    public boolean isCreator(long threadID) {
+        return currentUser.getNetID().equals(getThread(threadID).getAuthorID());
+    }
+
+    public DiscussionThread updateExpiration(long threadID, LocalDateTime expirationTime) throws IOException {
+        DiscussionThread thread = getEditableThread(threadID);
+        if (expirationTime != null && !expirationTime.isAfter(now())) {
+            throw new IllegalArgumentException("New expiration must be in the future, or choose never expires.");
+        }
+        return saveReplacement(thread.withExpirationTime(expirationTime));
+    }
+
+    public DiscussionThread updateRewardOffered(long threadID, boolean offered) throws IOException {
+        return saveReplacement(getEditableThread(threadID).withRewardOffered(offered));
+    }
+
+    /** Only the creator can record completion, including who helped and when. */
+    public DiscussionThread completeThread(long threadID, String completedBy, LocalDateTime completionTime)
+            throws IOException {
+        DiscussionThread thread = getEditableThread(threadID);
+        users.getUser(completedBy);
+        if (completionTime == null || completionTime.isAfter(now())) {
+            throw new IllegalArgumentException("Completion time is required and cannot be in the future.");
+        }
+        return saveReplacement(thread.withCompletion(completedBy, completionTime));
+    }
+
+    private DiscussionThread getEditableThread(long threadID) {
+        DiscussionThread thread = getThread(threadID);
+        requireCreator(thread);
+        if (thread.getStatus() == ThreadStatus.COMPLETED) {
+            throw new IllegalStateException("A completed thread cannot be reopened or edited.");
+        }
+        return thread;
+    }
+
+    private void requireCreator(DiscussionThread thread) {
+        if (!currentUser.getNetID().equals(thread.getAuthorID())) {
+            throw new IllegalArgumentException("Only the thread creator can change this thread.");
+        }
+    }
+
+    private DiscussionThread saveReplacement(DiscussionThread candidate) throws IOException {
+        storage.saveThread(candidate);
+        threadMap.put(candidate.getThreadID(), candidate);
+        return candidate;
+    }
+
+    private void requireSavedUser(String netID) throws IOException {
         try {
-            image = Path.of(imagePath).toAbsolutePath().normalize();
-        } catch (InvalidPathException exception) {
-            throw new IllegalArgumentException("Invalid image path: " + imagePath, exception);
+            users.getUser(netID);
+        } catch (IllegalArgumentException error) {
+            throw new IOException("Thread references an unknown user: " + netID, error);
         }
-        String name = image.getFileName() == null ? ""
-                : image.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (!name.endsWith(".jpg") && !name.endsWith(".jpeg") && !name.endsWith(".png")) {
-            throw new IllegalArgumentException("Image must have a JPG, JPEG or PNG extension.");
-        }
-        if (!Files.isRegularFile(image) || !Files.isReadable(image)) {
-            throw new IllegalArgumentException("Image must be an existing readable regular file: " + image);
-        }
-        return image.toString();
     }
 
     private void requireText(String text, String fieldName) {
@@ -202,17 +308,4 @@ public final class ThreadService {
         }
     }
 
-    private long allocateThreadID() {
-        if (nextThreadID == Long.MAX_VALUE) {
-            throw new IllegalStateException("No more thread IDs are available.");
-        }
-        return nextThreadID++;
-    }
-
-    private long allocatePostID() {
-        if (nextPostID == Long.MAX_VALUE) {
-            throw new IllegalStateException("No more post IDs are available.");
-        }
-        return nextPostID++;
-    }
 }

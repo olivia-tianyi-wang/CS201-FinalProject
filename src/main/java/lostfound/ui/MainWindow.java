@@ -18,6 +18,7 @@ public final class MainWindow extends JFrame {
     private final JPanel cards = new JPanel(new GridLayout(0, 3, 18, 18));
     private final JLabel status = new JLabel();
     private final JScrollPane scroll;
+    private final Timer statusTimer;
     private ThreadType appliedType;
     private Set<ItemTag> appliedTags = Set.of();
 
@@ -41,6 +42,7 @@ public final class MainWindow extends JFrame {
         titles.add(heading);
         JLabel subtitle = new JLabel("Find what you lost. Return what you found.");
         subtitle.setForeground(new Color(0x64748B));
+        subtitle.setText(service.getCurrentUser() + " | Find what you lost. Return what you found.");
         titles.add(subtitle);
         introduction.add(titles, BorderLayout.CENTER);
         JButton create = new JButton("New Thread");
@@ -84,6 +86,15 @@ public final class MainWindow extends JFrame {
         setMinimumSize(new Dimension(800, 550));
         setLocationRelativeTo(null);
         refreshThreadList();
+        // Expiration is a label, so refresh it even when the user leaves the window open.
+        statusTimer = new Timer(60000, e -> refreshThreadList());
+        statusTimer.start();
+    }
+
+    @Override
+    public void dispose() {
+        statusTimer.stop();
+        super.dispose();
     }
 
     private void applyFilters() {
@@ -97,10 +108,10 @@ public final class MainWindow extends JFrame {
         cards.removeAll();
         List<DiscussionThread> matches = service.searchThreads(appliedType, appliedTags);
         for (DiscussionThread thread : matches) {
-            cards.add(new ThreadCard(thread, () -> showThread(thread.getThreadID()),
+            cards.add(new ThreadCard(thread, service, () -> showThread(thread.getThreadID()),
                     () -> openReplyDialog(thread.getThreadID())));
         }
-        status.setText(matches.isEmpty() ? "0 threads 闁?No threads match the current filters."
+        status.setText(matches.isEmpty() ? "0 threads | No threads match the current filters."
                 : matches.size() + " thread(s)");
         updateCardColumns();
     }
@@ -131,24 +142,6 @@ public final class MainWindow extends JFrame {
     }
 
     private void showThread(long threadID) {
-        JTextArea description = new JTextArea(
-                service.getThread(threadID).getMainPost().getPostContent());
-        description.setEditable(false);
-        description.setLineWrap(true);
-        description.setWrapStyleWord(true);
-        description.setCaretPosition(0);
-        JDialog dialog = new JDialog(this, "Description", true);
-        dialog.setLayout(new BorderLayout(0, 12));
-        dialog.add(new JScrollPane(description), BorderLayout.CENTER);
-        JButton close = new JButton("Close");
-        UiStyle.button(close, true);
-        close.addActionListener(e -> dialog.dispose());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER));
-        buttons.add(close);
-        dialog.add(buttons, BorderLayout.SOUTH);
-        UiStyle.window(dialog.getRootPane());
-        dialog.setSize(460, 280);
-        dialog.setLocationRelativeTo(this);
-        dialog.setVisible(true);
+        new ThreadDetailsDialog(this, service, threadID).setVisible(true);
     }
 }
