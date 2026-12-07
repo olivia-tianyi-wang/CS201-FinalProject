@@ -42,11 +42,13 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /** Exercises Swing bindings on the event dispatch thread using temporary data. */
 class SwingIntegrationTest {
+    // Each test uses disposable records; it never opens the application's saved data.
     @TempDir
     Path directory;
 
     @Test
     void creationPreviewDetailsAndCompletionUseTheNewBackend() throws Exception {
+        // A failed assumption skips this case on machines without a graphical display.
         assumeFalse(GraphicsEnvironment.isHeadless(), "Swing needs a desktop display");
         StorageService storage = new StorageService(directory.resolve("data"));
         ThreadService service = new ThreadService(new UserService(storage).getUser("demo123"), storage,
@@ -62,6 +64,7 @@ class SwingIntegrationTest {
                 "Library", List.of(image), Set.of(ItemTag.DAILY_ITEM));
         Files.delete(image);
 
+        // Execute UI operations on the EDT and wait so assertions finish before the test returns.
         SwingUtilities.invokeAndWait(() -> {
             UiStyle.install();
             MainWindow owner = new MainWindow(service);

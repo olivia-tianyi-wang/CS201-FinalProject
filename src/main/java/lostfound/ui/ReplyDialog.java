@@ -9,6 +9,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 
+/** Shows replies in a flat history while retaining the ID of each reply's parent. */
 final class ReplyDialog extends JDialog {
     private final ThreadService service;
     private final long threadID;
@@ -17,6 +18,7 @@ final class ReplyDialog extends JDialog {
     private final JTextArea input = new JTextArea(4, 35);
     private final JLabel target = new JLabel("Replying to the original thread");
     private final JButton cancel = new JButton("Cancel");
+    // null means the next reply targets the main post; clicking Reply selects a post ID.
     private Long parentPostID;
 
     ReplyDialog(MainWindow owner, ThreadService service, long threadID) {
@@ -26,6 +28,7 @@ final class ReplyDialog extends JDialog {
         DiscussionThread thread = service.getThread(threadID);
         JPanel top = new JPanel(new BorderLayout(0, 8));
         JLabel heading = new JLabel("Replies - " + thread.getTitle());
+        // Show user text literally, even when it starts with Swing's special "<html>" marker.
         heading.putClientProperty("html.disable", true);
         heading.setFont(new Font("SansSerif", Font.BOLD, 20));
         heading.setForeground(UiStyle.BLUE);
@@ -35,6 +38,7 @@ final class ReplyDialog extends JDialog {
         top.add(new JScrollPane(description), BorderLayout.CENTER);
         add(top, BorderLayout.NORTH);
 
+        // BoxLayout stacks reply panels vertically, allowing different natural heights.
         history.setLayout(new BoxLayout(history, BoxLayout.Y_AXIS));
         historyScroll.getVerticalScrollBar().setUnitIncrement(20);
         add(historyScroll, BorderLayout.CENTER);
@@ -66,6 +70,7 @@ final class ReplyDialog extends JDialog {
         setLocationRelativeTo(owner);
     }
 
+    /** Reuses the same read-only, word-wrapped presentation for descriptions and replies. */
     private JTextArea textArea(String text) {
         JTextArea area = new JTextArea(text, 0, 36);
         area.setEditable(false);
@@ -79,6 +84,7 @@ final class ReplyDialog extends JDialog {
         DiscussionThread thread = service.getThread(threadID);
         long mainID = thread.getMainPost().getPostID();
         List<Post> posts = service.getPosts(threadID);
+        // IDs break timestamp ties so replies posted in the same second have stable order.
         posts.sort(Comparator.comparing(Post::getCreationTime).thenComparingLong(Post::getPostID));
         int count = 0;
         for (Post post : posts) {
@@ -92,6 +98,7 @@ final class ReplyDialog extends JDialog {
         history.repaint();
     }
 
+    /** Builds one history entry, including a parent reference for replies to other replies. */
     private JPanel replyPanel(Post post, DiscussionThread thread, long mainID) {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -153,6 +160,7 @@ final class ReplyDialog extends JDialog {
             input.setText("");
             resetTarget();
             refreshHistory();
+            // Wait until Swing has laid out the rebuilt history before scrolling to its end.
             SwingUtilities.invokeLater(() -> historyScroll.getVerticalScrollBar().setValue(
                     historyScroll.getVerticalScrollBar().getMaximum()));
         } catch (Exception error) {

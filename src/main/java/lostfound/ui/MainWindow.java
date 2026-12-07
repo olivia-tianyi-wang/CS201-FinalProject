@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import lostfound.enums.ItemTag;
 
+/** Main Swing window: collects filters and displays cards returned by the service. */
 public final class MainWindow extends JFrame {
     private final ThreadService service;
     private final JComboBox<String> type = new JComboBox<>(new String[]{"All", "Lost", "Found"});
@@ -19,6 +20,8 @@ public final class MainWindow extends JFrame {
     private final JLabel status = new JLabel();
     private final JScrollPane scroll;
     private final Timer statusTimer;
+    // Keep applied filters separate from controls the user is still changing.
+    // null represents "All" types; an empty tag set imposes no tag restriction.
     private ThreadType appliedType;
     private Set<ItemTag> appliedTags = Set.of();
 
@@ -27,6 +30,8 @@ public final class MainWindow extends JFrame {
         this.service = service;
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         Color background = new Color(0xF5F7FA);
+        // BorderLayout divides a container into NORTH, CENTER, SOUTH, EAST and WEST.
+        // Nested panels let each part use the layout best suited to its controls.
         JPanel header = new JPanel(new BorderLayout(0, 18));
         JLabel banner = new JLabel("DKU | Lost & Found");
         banner.setOpaque(true);
@@ -46,6 +51,7 @@ public final class MainWindow extends JFrame {
         titles.add(subtitle);
         introduction.add(titles, BorderLayout.CENTER);
         JButton create = new JButton("New Thread");
+        // A lambda supplies the callback Swing runs when the button is clicked.
         create.addActionListener(e -> openCreateDialog());
         UiStyle.button(create, true);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
@@ -87,10 +93,12 @@ public final class MainWindow extends JFrame {
         setLocationRelativeTo(null);
         refreshThreadList();
         // Expiration is a label, so refresh it even when the user leaves the window open.
+        // javax.swing.Timer runs its callback on the EDT, so updating controls is safe.
         statusTimer = new Timer(60000, e -> refreshThreadList());
         statusTimer.start();
     }
 
+    /** Stops this window's periodic work when it is disposed. */
     @Override
     public void dispose() {
         statusTimer.stop();
@@ -104,10 +112,12 @@ public final class MainWindow extends JFrame {
         refreshThreadList();
     }
 
+    /** Rebuilds cards from current snapshots after a save, filter change or timer tick. */
     void refreshThreadList() {
         cards.removeAll();
         List<DiscussionThread> matches = service.searchThreads(appliedType, appliedTags);
         for (DiscussionThread thread : matches) {
+            // Pass actions to each card so the window remains responsible for dialogs.
             cards.add(new ThreadCard(thread, service, () -> showThread(thread.getThreadID()),
                     () -> openReplyDialog(thread.getThreadID())));
         }
@@ -118,9 +128,11 @@ public final class MainWindow extends JFrame {
 
     private void updateCardColumns() {
         int available = scroll.getViewport().getWidth();
+        // One card needs 290 pixels plus an 18-pixel gap; clamp to 1 through 3 columns.
         int columns = Math.max(1, Math.min(3, (available + 18) / 308));
         // Fixed columns leave unused space in a short final row.
         int count = cards.getComponentCount();
+        // Integer division rounds down; adding columns - 1 rounds the row count up.
         int rows = Math.max(1, (count + columns - 1) / columns);
         int cardHeight = ThreadCard.CARD_MIN_HEIGHT;
         for (Component card : cards.getComponents()) {
@@ -129,6 +141,7 @@ public final class MainWindow extends JFrame {
         cards.setLayout(new GridLayout(0, columns, 18, 18));
         cards.setPreferredSize(new Dimension(columns * 290 + (columns - 1) * 18,
                 count == 0 ? 0 : rows * cardHeight + (rows - 1) * 18));
+        // revalidate recalculates layout; repaint schedules drawing of the new contents.
         cards.revalidate();
         cards.repaint();
     }

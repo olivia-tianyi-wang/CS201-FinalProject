@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 
+/** Collects a new thread's fields; ThreadService validates and persists the result. */
 final class CreateThreadDialog extends JDialog {
     private final MainWindow owner;
     private final ThreadService service;
@@ -16,6 +17,7 @@ final class CreateThreadDialog extends JDialog {
     private final TagPanel tags = new TagPanel(false);
     private final JTextField title = new JTextField();
     private final JTextField location = new JTextField();
+    // These are source files chosen by the user; storage copies them on submission.
     private final List<Path> attachmentPaths = new ArrayList<>();
     private final JLabel attachments = new JLabel("No attachments");
     private final JCheckBox reward = new JCheckBox("Reward offered (LOST only)");
@@ -25,10 +27,12 @@ final class CreateThreadDialog extends JDialog {
     private final JTextArea description = new JTextArea(6, 40);
 
     CreateThreadDialog(MainWindow owner, ThreadService service) {
+        // true makes the dialog modal: its owner waits for the user to finish or close it.
         super(owner, "New Thread", true);
         this.owner = owner;
         this.service = service;
         expirationTime = new DateTimePanel(service.now().plusMonths(1));
+        // Zero rows tells GridLayout to calculate rows for two label/control columns.
         JPanel fields = new JPanel(new GridLayout(0, 2, 6, 6));
         fields.add(new JLabel("Type")); fields.add(type);
         fields.add(new JLabel("Title")); fields.add(title);
@@ -41,6 +45,7 @@ final class CreateThreadDialog extends JDialog {
         expiration.addActionListener(e -> {
             expirationTime.setVisible(expiration.getSelectedIndex() == 2);
             customTime.setVisible(expiration.getSelectedIndex() == 2);
+            // Recalculate the dialog size when the custom date controls appear or disappear.
             pack();
         });
         fields.add(new JLabel("Attachments (optional)")); fields.add(attachments);
@@ -54,6 +59,7 @@ final class CreateThreadDialog extends JDialog {
         fields.add(choose); fields.add(clear);
         fields.add(new JLabel("Tags")); fields.add(tags);
         fields.add(new JLabel("Reward")); fields.add(reward);
+        // Clear a LOST-only choice when switching to FOUND; the model checks this too.
         type.addActionListener(e -> {
             reward.setEnabled(type.getSelectedIndex() == 0);
             if (!reward.isEnabled()) reward.setSelected(false);
@@ -76,6 +82,7 @@ final class CreateThreadDialog extends JDialog {
         setLocationRelativeTo(owner);
     }
 
+    /** Adds unique choices while retaining files selected during earlier chooser visits. */
     private void chooseAttachments() {
         JFileChooser chooser = new JFileChooser();
         chooser.setMultiSelectionEnabled(true);
@@ -88,9 +95,11 @@ final class CreateThreadDialog extends JDialog {
         }
     }
 
+    /** Translates UI selections into model values and keeps the form open on failure. */
     private void submitThread() {
         try {
             ThreadType threadType = type.getSelectedIndex() == 0 ? ThreadType.LOST : ThreadType.FOUND;
+            // The default overload computes one month from the actual creation timestamp.
             if (expiration.getSelectedIndex() == 0) {
                 service.createThread(title.getText(), description.getText(), threadType,
                         location.getText(), attachmentPaths, tags.selectedTags(), reward.isSelected());
@@ -100,6 +109,7 @@ final class CreateThreadDialog extends JDialog {
                 service.createThread(title.getText(), description.getText(), threadType,
                         location.getText(), attachmentPaths, tags.selectedTags(), expires, reward.isSelected());
             }
+            // Refresh and close only after the service has successfully saved the thread.
             owner.refreshThreadList();
             dispose();
         } catch (Exception error) {

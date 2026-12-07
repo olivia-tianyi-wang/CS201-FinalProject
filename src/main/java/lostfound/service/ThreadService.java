@@ -29,6 +29,8 @@ public final class ThreadService {
     private final UserService users;
     private final StorageService storage;
     private final Clock clock;
+    // The map is the current in-memory view; StorageService owns the files.
+    // Calls are sequential on the Swing EDT, so these maps need no locking here.
     private final HashMap<Long, DiscussionThread> threadMap;
     private long nextThreadID;
     private long nextPostID;
@@ -53,6 +55,7 @@ public final class ThreadService {
             throw new IllegalArgumentException("Current user, user service, storage and clock are required.");
         }
         this.users = users;
+        // Use the registered identity, including its saved privileges and display name.
         this.currentUser = users.getUser(currentUser.getNetID());
         this.storage = storage;
         // Always generate publication times in Beijing, including with a test clock.
@@ -78,6 +81,7 @@ public final class ThreadService {
         nextPostID = largestPostID + 1;
     }
 
+    /** Creates a thread with a one-month deadline and no reward. */
     public DiscussionThread createThread(String title, String mainPostText,
                                          ThreadType threadType, String location,
                                          List<Path> attachments, Set<ItemTag> tags) throws IOException {
@@ -108,6 +112,7 @@ public final class ThreadService {
         if (attachments == null) {
             throw new IllegalArgumentException("Attachment list is required; it may be empty.");
         }
+        // Keep original source files separate from the relative paths saved in metadata.
         List<Path> sources = new ArrayList<>(attachments);
         List<String> paths = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++) {
@@ -118,6 +123,8 @@ public final class ThreadService {
             String name = source.getFileName().toString();
             int dot = name.lastIndexOf('.');
             String extension = dot > 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
+            // Numbered names avoid collisions when sources have identical filenames.
+            // Locale.ROOT keeps generated names independent of the computer's locale.
             paths.add("threads/" + nextThreadID + "/attachment-"
                     + String.format(Locale.ROOT, "%03d", i + 1) + extension);
         }
@@ -128,6 +135,7 @@ public final class ThreadService {
         if (expirationTime != null && !expirationTime.isAfter(createdAt)) {
             throw new IllegalArgumentException("Expiration must be in the future, or choose never expires.");
         }
+        // The thread and its main post share one timestamp and have separate IDs.
         Post mainPost = new Post(nextPostID, nextThreadID, currentUser.getNetID(), null,
                 mainPostText, createdAt);
         List<Post> posts = new ArrayList<>();
@@ -144,6 +152,7 @@ public final class ThreadService {
         return thread;
     }
 
+    /** Returns a sorted copy; callers may change the list without changing the map. */
     public List<DiscussionThread> listThreads() {
         List<DiscussionThread> threads = new ArrayList<>(threadMap.values());
         threads.sort(Comparator.comparingLong(DiscussionThread::getThreadID));
@@ -173,6 +182,8 @@ public final class ThreadService {
         List<DiscussionThread> threads = new ArrayList<>();
         for (DiscussionThread thread : threadMap.values()) {
             boolean typeMatches = threadType == null || thread.getThreadType() == threadType;
+            // containsAll implements AND filtering: every selected tag must be present.
+            // An empty set matches every thread; || skips the check for a null set.
             boolean tagsMatch = selectedTags == null || thread.getTags().containsAll(selectedTags);
             if (typeMatches && tagsMatch) {
                 threads.add(thread);
@@ -197,6 +208,7 @@ public final class ThreadService {
         return getThread(threadID).getPosts();
     }
 
+    /** Validates the reply target, builds a replacement thread and saves before publishing. */
     public Post createPost(long threadID, Long parentPostID, String postContent) throws IOException {
         DiscussionThread currentThread = getThread(threadID);
         requireText(postContent, "Post content");
@@ -234,6 +246,7 @@ public final class ThreadService {
         return users.getUser(netID);
     }
 
+    /** Uses Beijing time to whole seconds, matching the date editor's precision. */
     public LocalDateTime now() {
         return LocalDateTime.now(clock).withNano(0);
     }
@@ -273,6 +286,7 @@ public final class ThreadService {
         return saveReplacement(thread.withCompletion(completedBy, completionTime));
     }
 
+    // Enforce permissions in the service even when the UI disables the same buttons.
     private DiscussionThread getEditableThread(long threadID) {
         DiscussionThread thread = getThread(threadID);
         requireCreator(thread);
@@ -288,12 +302,14 @@ public final class ThreadService {
         }
     }
 
+    /** Centralizes the save-first rule used by expiration, reward and completion edits. */
     private DiscussionThread saveReplacement(DiscussionThread candidate) throws IOException {
         storage.saveThread(candidate);
         threadMap.put(candidate.getThreadID(), candidate);
         return candidate;
     }
 
+    // A missing author in loaded data is a storage problem, not a user input error.
     private void requireSavedUser(String netID) throws IOException {
         try {
             users.getUser(netID);

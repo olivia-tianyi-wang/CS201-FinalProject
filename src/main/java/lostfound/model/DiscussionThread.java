@@ -28,9 +28,19 @@ public final class DiscussionThread {
     private final LocalDateTime completionTime;
     private final Set<ItemTag> tags;
     private final LocalDateTime creationTime;
+    // HashMap links an ID (key) to a Post (value), giving average O(1) lookup.
+    // It stores the reply relationships without needing a separate tree in the model.
     private final HashMap<Long, Post> postMap;
     private final Post mainPost;
 
+    /**
+     * Validates the complete record, including relationships between its posts.
+     * Copies incoming collections so callers cannot alter this snapshot later.
+     *
+     * @param mainPostID the original post, which must have no parent
+     * @param expirationTime null means the thread never expires
+     * @param status the stored state, either OPEN or COMPLETED
+     */
     public DiscussionThread(long threadID, String authorID, String title,
                             LocalDateTime creationTime, long mainPostID, List<Post> posts,
                             ThreadType threadType, String location, List<String> attachmentPaths,
@@ -45,6 +55,7 @@ public final class DiscussionThread {
         if (attachmentPaths == null) {
             throw new IllegalArgumentException("Attachment list is required; it may be empty.");
         }
+        // A HashSet rejects duplicates; add returns false for an existing value.
         Set<String> uniquePaths = new HashSet<>();
         for (String attachment : attachmentPaths) {
             if (attachment == null || attachment.isBlank()) {
@@ -52,6 +63,8 @@ public final class DiscussionThread {
             }
             Path path = Path.of(attachment);
             Path folder = Path.of("threads", Long.toString(threadID));
+            // Keep every attachment directly inside this thread's data folder.
+            // normalize detects paths containing redundant segments such as "..".
             if (path.isAbsolute() || !path.normalize().equals(path)
                     || !folder.equals(path.getParent()) || attachment.contains("\\")
                     || !uniquePaths.add(attachment)) {
@@ -96,6 +109,7 @@ public final class DiscussionThread {
         this.title = title;
         this.threadType = threadType;
         this.location = location;
+        // ArrayList preserves attachment order; HashSet keeps tags unique.
         this.attachmentPaths = new ArrayList<>(attachmentPaths);
         this.expirationTime = expirationTime;
         this.rewardOffered = rewardOffered;
@@ -135,6 +149,8 @@ public final class DiscussionThread {
                 }
                 continue;
             }
+            // Smaller parent IDs guarantee that following parents cannot form a cycle.
+            // Since only the main post has no parent, every reply leads back to it.
             Long parentID = post.getParentPostID();
             if (parentID == null || !postMap.containsKey(parentID)
                     || parentID >= post.getPostID()) {
@@ -168,6 +184,7 @@ public final class DiscussionThread {
         return "threads/" + threadID;
     }
 
+    /** Returns a copy so changing this list cannot change the stored snapshot. */
     public List<String> getAttachmentPaths() {
         return new ArrayList<>(attachmentPaths);
     }
@@ -180,10 +197,12 @@ public final class DiscussionThread {
         return rewardOffered;
     }
 
+    /** Returns the saved state, which does not include calculated expiration. */
     public ThreadStatus getStatus() {
         return status;
     }
 
+    /** Returns the display state; expiration takes effect at the exact deadline. */
     public ThreadStatus getStatus(LocalDateTime now) {
         if (status == ThreadStatus.COMPLETED) {
             return status;
@@ -204,6 +223,7 @@ public final class DiscussionThread {
         return creationTime;
     }
 
+    /** Returns a copy to preserve encapsulation of the internal set. */
     public Set<ItemTag> getTags() {
         return new HashSet<>(tags);
     }
@@ -212,6 +232,7 @@ public final class DiscussionThread {
         return mainPost;
     }
 
+    /** Finds a post by ID and reports a missing reference instead of returning null. */
     public Post getPost(long postID) {
         Post post = postMap.get(postID);
         if (post == null) {
@@ -220,6 +241,7 @@ public final class DiscussionThread {
         return post;
     }
 
+    /** Returns a new list in creation-ID order, with parents before replies. */
     public List<Post> getPosts() {
         List<Post> posts = new ArrayList<>(postMap.values());
         // HashMap has no display order. IDs record creation order, including time ties.
@@ -236,18 +258,21 @@ public final class DiscussionThread {
                 expirationTime, rewardOffered, status, completedBy, completionTime);
     }
 
+    /** Creates a replacement snapshot; the service must still save it. */
     public DiscussionThread withExpirationTime(LocalDateTime expiration) {
         return new DiscussionThread(threadID, authorID, title, creationTime,
                 mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
                 expiration, rewardOffered, status, completedBy, completionTime);
     }
 
+    /** Reuses constructor validation, including the rule that only LOST offers rewards. */
     public DiscussionThread withRewardOffered(boolean offered) {
         return new DiscussionThread(threadID, authorID, title, creationTime,
                 mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
                 expirationTime, offered, status, completedBy, completionTime);
     }
 
+    /** Creates the permanent COMPLETED state with the completing user's ID and time. */
     public DiscussionThread withCompletion(String userID, LocalDateTime time) {
         if (status == ThreadStatus.COMPLETED) {
             throw new IllegalStateException("A completed thread cannot be completed again.");

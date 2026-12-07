@@ -14,10 +14,13 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Checks registration, identity validation and whether failed writes preserve state. */
 class UserServiceTest {
+    // JUnit supplies and cleans up a fresh directory so tests do not touch app data.
     @TempDir
     Path directory;
 
+    // @Test marks a method for JUnit to run; assertions describe its expected results.
     @Test
     void bootstrapsOnlyTheExplicitTestAdminAndPersistsIt() throws IOException {
         StorageService storage = new StorageService(directory);
@@ -52,6 +55,7 @@ class UserServiceTest {
         assertEquals("Original", new UserService(new StorageService(directory)).getUser("student1").getUsername());
     }
 
+    // Run the same validation test once for each string supplied by @ValueSource.
     @ParameterizedTest
     @ValueSource(strings = {"", " ", "../student", "student/name", "student\\name"})
     void rejectsInvalidUserIDs(String id) throws IOException {
@@ -88,6 +92,7 @@ class UserServiceTest {
 
     @Test
     void failedUserSaveDoesNotPublishTheUser() throws IOException {
+        // Override one operation to simulate a disk failure without depending on real failures.
         StorageService storage = new StorageService(directory) {
             @Override
             public void saveUser(User user) throws IOException {

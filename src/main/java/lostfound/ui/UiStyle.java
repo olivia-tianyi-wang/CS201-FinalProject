@@ -9,8 +9,10 @@ public final class UiStyle {
     static final Color BLUE = new Color(0x012169);
     static final Color BORDER = new Color(0xE2E8F0);
 
+    /** Sets shared Swing defaults before the application's controls are constructed. */
     public static void install() {
         try {
+            // The bundled Metal look and feel keeps controls consistent across computers.
             UIManager.setLookAndFeel("javax.swing.plaf.metal.MetalLookAndFeel");
         } catch (Exception error) {
             throw new IllegalStateException("Cannot initialize Swing appearance.", error);
@@ -31,6 +33,7 @@ public final class UiStyle {
         UIManager.put("List.selectionForeground", Color.WHITE);
         UIManager.put("Tree.selectionBackground", BLUE);
         UIManager.put("Tree.selectionForeground", Color.WHITE);
+        // A compound border combines the outer outline with inner space around the text.
         Border inputBorder = BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(BORDER),
                 BorderFactory.createEmptyBorder(6, 8, 6, 8));
@@ -39,10 +42,12 @@ public final class UiStyle {
         UIManager.put("ScrollPane.border", BorderFactory.createLineBorder(BORDER));
     }
 
+    /** Applies the shared button drawing; primary selects the filled blue appearance. */
     static void button(JButton button, boolean primary) {
         button.setBackground(primary ? BLUE : Color.WHITE);
         button.setForeground(primary ? Color.WHITE : BLUE);
         button.setFocusPainted(false);
+        // Override only painting, leaving Swing's existing button events and model in place.
         button.setUI(new javax.swing.plaf.basic.BasicButtonUI() {
             @Override
             public void paint(Graphics graphics, JComponent component) {
@@ -60,12 +65,14 @@ public final class UiStyle {
                 }
             }
         });
+        // RoundedBorder supplies the fill, so Swing should not add a rectangular background.
         button.setOpaque(false);
         button.setContentAreaFilled(false);
         button.setBorder(new RoundedBorder(primary ? BLUE : Color.WHITE,
                 primary ? BLUE : BORDER, 10));
     }
 
+    /** Adds shared outer padding and spacing to a frame or dialog's content pane. */
     static void window(JRootPane root) {
         root.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
         root.getContentPane().setBackground(Color.WHITE);

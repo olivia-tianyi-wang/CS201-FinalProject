@@ -2,14 +2,18 @@ package lostfound.model;
 
 /** A persistent user identity. Display names need not be unique. */
 public final class User {
+    // final fields and no setters keep an identity unchanged after construction.
+    // netID identifies the record; username is only its display name.
     private final String netID;
     private final String username;
     private final boolean admin;
 
+    /** Creates a normal user by delegating to the full constructor. */
     public User(String netID, String username) {
         this(netID, username, false);
     }
 
+    /** Validates the identity before any fields are assigned. */
     public User(String netID, String username, boolean admin) {
         // NetIDs also name user files, so reject path separators and special names.
         if (netID == null || !netID.matches("[A-Za-z0-9_-]+")) {
@@ -35,6 +39,8 @@ public final class User {
         return admin;
     }
 
+    // @Override lets the compiler check that this replaces Object.toString().
+    // Swing lists and combo boxes use this text when displaying a User object.
     @Override
     public String toString() {
         return username + " (" + netID + ")";

@@ -2,15 +2,24 @@ package lostfound.model;
 
 import java.time.LocalDateTime;
 
-/** An immutable text post. A reply holds an ID, rather than a tree of children. */
+/** A reply holds an ID, rather than a tree of children. */
 public final class Post {
+    // The service allocates post IDs across all threads, not separately per thread.
     private final long postID;
     private final long threadID;
     private final String authorID;
+    // Long is the object form of long. It can be null for the original main post.
+    // A reply stores its parent's ID. The UI builds a tree from these references.
     private final Long parentPostID;
     private final String postContent;
     private final LocalDateTime creationTime;
 
+    /**
+     * Creates a text record whose fields cannot change after construction.
+     * The containing DiscussionThread checks that the referenced parent exists.
+     *
+     * @param parentPostID null for the main post, or the ID of the post being answered
+     */
     public Post(long postID, long threadID, String authorID, Long parentPostID,
                 String postContent, LocalDateTime creationTime) {
         if (postID <= 0 || threadID <= 0) {

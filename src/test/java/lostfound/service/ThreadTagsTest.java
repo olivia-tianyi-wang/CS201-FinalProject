@@ -15,6 +15,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Checks that filters combine correctly and callers cannot mutate a thread's tag set. */
 class ThreadTagsTest {
     @TempDir
     Path directory;
@@ -59,6 +60,7 @@ class ThreadTagsTest {
         return service.createThread("Title", "Text", type, "Library", List.of(), tags);
     }
 
+    // A stream maps each thread to its ID, making expected filter results easy to compare.
     private List<Long> ids(List<DiscussionThread> threads) {
         return threads.stream().map(DiscussionThread::getThreadID).toList();
     }

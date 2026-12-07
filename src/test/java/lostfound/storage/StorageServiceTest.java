@@ -26,7 +26,9 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Checks file round trips, attachment copies and rejection of damaged saved records. */
 class StorageServiceTest {
+    // JUnit creates a temporary directory for each test and removes it afterward.
     @TempDir
     Path directory;
     private Path data;
@@ -34,6 +36,7 @@ class StorageServiceTest {
     private ThreadService service;
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-06T08:30:00Z"), ZoneOffset.UTC);
 
+    // Shared setup runs before every test rather than reusing records across test cases.
     @BeforeEach
     void setUp() throws IOException {
         data = directory.resolve("data");
@@ -41,6 +44,7 @@ class StorageServiceTest {
         service = reopen(storage);
     }
 
+    // Construct a new service to check saved data rather than the previous in-memory map.
     private ThreadService reopen(StorageService candidate) throws IOException {
         return new ThreadService(new UserService(candidate).getUser("demo123"), candidate, clock);
     }

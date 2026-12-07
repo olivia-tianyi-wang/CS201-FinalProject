@@ -19,6 +19,7 @@ public final class BackendDemo {
     }
 
     public static void main(String[] args) throws IOException {
+        // Temporary data lets this example run without changing the Swing app's records.
         Path directory = Files.createTempDirectory("lost-found-v030-demo-");
         StorageService storage = new StorageService(directory.resolve("data"));
         UserService users = new UserService(storage);
@@ -26,11 +27,13 @@ public final class BackendDemo {
         Path attachment = Files.writeString(directory.resolve("note.txt"), "Blue umbrella");
         DiscussionThread thread = service.createThread("Lost umbrella", "Has anyone seen it?",
                 ThreadType.LOST, "Library", List.of(attachment), Set.of(ItemTag.DAILY_ITEM));
+        // Deleting the source demonstrates that storage owns a separate attachment copy.
         Files.delete(attachment);
         service.createPost(thread.getThreadID(), null, "I found it.");
         service.updateRewardOffered(thread.getThreadID(), true);
         service.updateExpiration(thread.getThreadID(), null);
         service.completeThread(thread.getThreadID(), "demo123", service.now());
+        // A fresh service reloads from disk, demonstrating persistence across sessions.
         ThreadService reopened = new ThreadService(users.getUser("demo123"), storage);
         DiscussionThread restored = reopened.getThread(thread.getThreadID());
         System.out.println("User: " + reopened.getCurrentUser());

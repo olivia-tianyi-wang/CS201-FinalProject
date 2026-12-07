@@ -11,6 +11,7 @@ import javax.swing.tree.*;
 import java.awt.*;
 import java.util.HashMap;
 
+/** Displays full metadata, a reply tree and creator actions for one thread ID. */
 final class ThreadDetailsDialog extends JDialog {
     private final MainWindow owner;
     private final ThreadService service;
@@ -19,6 +20,7 @@ final class ThreadDetailsDialog extends JDialog {
     private final JTextArea postText = new JTextArea(5, 50);
     private final JTextArea reply = new JTextArea(4, 50);
     private final JTree posts = new JTree();
+    // Index tree nodes by post ID so each reply can find its parent in average O(1) time.
     private final HashMap<Long, DefaultMutableTreeNode> nodes = new HashMap<>();
     private final JList<String> attachments = new JList<>();
     private final JButton expiration = new JButton("Edit Expiration");
@@ -83,6 +85,7 @@ final class ThreadDetailsDialog extends JDialog {
         setLocationRelativeTo(owner);
     }
 
+    /** Fetches the latest snapshot and rebuilds both metadata and the Swing tree. */
     private void refreshDetails() {
         DiscussionThread thread = service.getThread(threadID);
         information.setText("Title: " + thread.getTitle() + "\nType: " + thread.getThreadType()
@@ -95,6 +98,7 @@ final class ThreadDetailsDialog extends JDialog {
                         + service.getUser(thread.getCompletedBy()) + "\nCompleted (Beijing): " + thread.getCompletionTime()));
         information.setCaretPosition(0);
         attachments.setListData(thread.getAttachmentPaths().toArray(new String[0]));
+        // Disable invalid actions for clarity; the service also enforces these permissions.
         boolean editable = service.isCreator(threadID) && thread.getStatus() != ThreadStatus.COMPLETED;
         expiration.setEnabled(editable);
         reward.setEnabled(editable && thread.getThreadType() == ThreadType.LOST);
@@ -105,9 +109,11 @@ final class ThreadDetailsDialog extends JDialog {
         for (Post post : service.getPosts(threadID)) {
             DefaultMutableTreeNode node = new DefaultMutableTreeNode(new PostLabel(post));
             nodes.put(post.getPostID(), node);
+            // The main post is the root. Earlier parent IDs mean its node already exists.
             if (post.getParentPostID() == null) root = node;
             else nodes.get(post.getParentPostID()).add(node);
         }
+        // JTree renders the Swing tree model; it does not modify the backend's posts.
         posts.setModel(new DefaultTreeModel(root));
         for (int i = 0; i < posts.getRowCount(); i++) posts.expandRow(i);
         posts.setSelectionRow(0);
@@ -120,6 +126,7 @@ final class ThreadDetailsDialog extends JDialog {
             return;
         }
         try {
+            // Resolve the stored relative path and use the operating system's default app.
             Desktop.getDesktop().open(service.resolveAttachment(path).toFile());
         } catch (Exception error) {
             showError(error);
@@ -129,6 +136,7 @@ final class ThreadDetailsDialog extends JDialog {
     private void editExpiration() {
         DiscussionThread thread = service.getThread(threadID);
         JCheckBox never = new JCheckBox("Never expires", thread.getExpirationTime() == null);
+        // Start with a future date when the old deadline has passed or is absent.
         DateTimePanel time = new DateTimePanel(thread.getExpirationTime() == null
                 || !thread.getExpirationTime().isAfter(service.now())
                 ? service.now().plusMonths(1) : thread.getExpirationTime());
@@ -182,6 +190,7 @@ final class ThreadDetailsDialog extends JDialog {
         }
     }
 
+    /** Retrieves the original Post kept inside the selected node's display wrapper. */
     private Post selectedPost() {
         DefaultMutableTreeNode node = (DefaultMutableTreeNode) posts.getLastSelectedPathComponent();
         return node == null ? null : ((PostLabel) node.getUserObject()).post;
@@ -226,11 +235,14 @@ final class ThreadDetailsDialog extends JDialog {
         JOptionPane.showMessageDialog(this, error.getMessage(), "Operation failed", JOptionPane.ERROR_MESSAGE);
     }
 
+    // A wrapper gives JTree a short label while keeping the complete Post for selection.
+    // static means the wrapper does not require a reference to its enclosing dialog.
     private static final class PostLabel {
         private final Post post;
         PostLabel(Post post) { this.post = post; }
         @Override
         public String toString() {
+            // Shorten only the tree label; the stored content and full text remain intact.
             String text = post.getPostContent().replace('\n', ' ').replace('\r', ' ');
             if (text.length() > 80) text = text.substring(0, 80) + "...";
             return "#" + post.getPostID() + " " + text;

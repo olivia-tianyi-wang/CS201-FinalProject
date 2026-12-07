@@ -12,8 +12,10 @@ import java.util.List;
 /** Owns registered users. Privileges are data, with no special admin behavior yet. */
 public final class UserService {
     private final StorageService storage;
+    // The NetID is the unique key; display names may belong to multiple users.
     private final HashMap<String, User> users = new HashMap<>();
 
+    /** Loads saved identities and creates the demo account only if it is absent. */
     public UserService(StorageService storage) throws IOException {
         if (storage == null) {
             throw new IllegalArgumentException("Storage is required.");
@@ -29,6 +31,7 @@ public final class UserService {
         }
     }
 
+    /** Registers a normal user; validation or a failed save leaves the map unchanged. */
     public User createUser(String netID, String username) throws IOException {
         User user = new User(netID, username);
         // Windows filenames are case-insensitive. Prevent equivalent NetID filenames.
@@ -37,6 +40,7 @@ public final class UserService {
                 throw new IllegalArgumentException("NetID already exists: " + netID);
             }
         }
+        // Save first so the running app never advertises an unsaved registration.
         storage.saveUser(user);
         users.put(netID, user);
         return user;
@@ -50,6 +54,7 @@ public final class UserService {
         return user;
     }
 
+    /** Returns a separate, sorted list because HashMap has no guaranteed order. */
     public List<User> listUsers() {
         List<User> result = new ArrayList<>(users.values());
         result.sort(Comparator.comparing(User::getNetID));

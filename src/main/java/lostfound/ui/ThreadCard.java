@@ -13,6 +13,7 @@ import java.io.IOException;
 final class ThreadCard extends JPanel {
     static final int CARD_MIN_HEIGHT = 370;
 
+    /** Runnable callbacks supply button actions without coupling the card to a window class. */
     ThreadCard(DiscussionThread thread, ThreadService service, Runnable openDetails, Runnable openReplies) {
         super(new BorderLayout(0, 12));
         setOpaque(false);
@@ -76,6 +77,7 @@ final class ThreadCard extends JPanel {
         footer.add(buttons, BorderLayout.CENTER);
         add(footer, BorderLayout.SOUTH);
 
+        // Let long metadata increase the card height instead of clipping its controls.
         int contentHeight = super.getPreferredSize().height;
         setPreferredSize(new Dimension(290, Math.max(CARD_MIN_HEIGHT, contentHeight)));
     }
@@ -83,6 +85,7 @@ final class ThreadCard extends JPanel {
     private JLabel label(String text) {
         JLabel label = new JLabel();
         label.setText(text);
+        // User-provided titles and locations should display literally, including HTML-like text.
         label.putClientProperty("html.disable", true);
         label.setToolTipText(text);
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -91,6 +94,7 @@ final class ThreadCard extends JPanel {
 
     private JLabel badge(String text, Color background, Color foreground) {
         JLabel badge = label(text);
+        // The anonymous subclass paints a rounded fill before the standard label text.
         badge.setUI(new javax.swing.plaf.basic.BasicLabelUI() {
             @Override
             public void paint(Graphics graphics, JComponent component) {
@@ -105,6 +109,7 @@ final class ThreadCard extends JPanel {
         return badge;
     }
 
+    /** Uses the first readable image attachment, or leaves the placeholder visible. */
     private JLabel imageLabel(DiscussionThread thread, ThreadService service) {
         JLabel label = new JLabel("No image available", SwingConstants.CENTER);
         label.setPreferredSize(new Dimension(260, 145));
@@ -114,7 +119,9 @@ final class ThreadCard extends JPanel {
         for (String path : thread.getAttachmentPaths()) {
             try {
                 BufferedImage image = ImageIO.read(service.resolveAttachment(path).toFile());
+                // ImageIO returns null when no installed image reader recognizes the file.
                 if (image != null) {
+                    // Use the smaller width/height ratio to fit without distorting the image.
                     double scale = Math.min(260.0 / image.getWidth(), 145.0 / image.getHeight());
                     label.setIcon(new ImageIcon(image.getScaledInstance(
                             Math.max(1, (int) (image.getWidth() * scale)),

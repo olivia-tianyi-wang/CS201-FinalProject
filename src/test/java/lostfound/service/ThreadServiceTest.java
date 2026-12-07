@@ -28,7 +28,9 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Checks thread business rules with real temporary files and a repeatable clock. */
 class ThreadServiceTest {
+    // @TempDir isolates this test's files from both other tests and the application's data.
     @TempDir
     Path directory;
     private StorageService storage;
@@ -36,9 +38,11 @@ class ThreadServiceTest {
     private User other;
     private User admin;
     private ThreadService service;
+    // Fixed time makes expiration assertions repeatable; the service converts UTC to Beijing.
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-06T08:30:00Z"), ZoneOffset.UTC);
     private final LocalDateTime createdAt = LocalDateTime.of(2026, 12, 6, 16, 30);
 
+    // JUnit calls this setup before each test, giving every case its own starting state.
     @BeforeEach
     void setUp() throws IOException {
         storage = new StorageService(directory);

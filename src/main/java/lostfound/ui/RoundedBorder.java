@@ -16,6 +16,7 @@ final class RoundedBorder extends AbstractBorder {
         this.padding = padding;
     }
 
+    /** Insets reserve space between the outline and the component's contents. */
     @Override
     public Insets getBorderInsets(Component component) {
         return new Insets(padding, padding, padding, padding);
@@ -23,9 +24,11 @@ final class RoundedBorder extends AbstractBorder {
 
     @Override
     public void paintBorder(Component component, Graphics graphics, int x, int y, int width, int height) {
+        // Work on a copy so colors and rendering hints do not affect other Swing painting.
         Graphics2D drawing = (Graphics2D) graphics.create();
         drawing.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         drawing.setColor(background);
+        // Buttons and badges already fill before drawing text; filling here would cover it.
         if (!(component instanceof JButton) && !(component instanceof JLabel)) {
             drawing.fillRoundRect(x, y, width - 1, height - 1, 10, 10);
         }
@@ -33,6 +36,7 @@ final class RoundedBorder extends AbstractBorder {
         drawing.drawRoundRect(x, y, width - 1, height - 1, 10, 10);
         drawing.dispose();
     }
+    /** Called by custom button/label painters before they draw their text. */
     void paintBackground(Component component, Graphics graphics) {
         Graphics2D drawing = (Graphics2D) graphics.create();
         drawing.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

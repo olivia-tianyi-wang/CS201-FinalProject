@@ -17,10 +17,13 @@ final class DateTimePanel extends JPanel {
 
     DateTimePanel(LocalDateTime initial) {
         super(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        // Swing's date model uses the older Date type (an instant).
+        // Explicitly apply Beijing time when converting our LocalDateTime to that instant.
         Date date = Date.from(initial.atZone(BEIJING).toInstant());
         spinner = new JSpinner(new SpinnerDateModel(date, null, null, java.util.Calendar.MINUTE));
         JSpinner.DateEditor editor = new JSpinner.DateEditor(spinner, "yyyy-MM-dd HH:mm:ss");
         editor.getFormat().setTimeZone(TimeZone.getTimeZone(BEIJING));
+        // Reject impossible dates rather than silently rolling them into the next month.
         editor.getFormat().setLenient(false);
         // Reformat the text after changing the timezone, before commitEdit parses it.
         editor.getTextField().setValue(date);
@@ -28,8 +31,10 @@ final class DateTimePanel extends JPanel {
         add(spinner);
     }
 
+    /** Parses any typed edit before converting the model value back to Beijing local time. */
     LocalDateTime selectedTime() {
         try {
+            // Text typed into the editor may not yet be reflected in spinner.getValue().
             spinner.commitEdit();
         } catch (ParseException error) {
             throw new IllegalArgumentException("Enter a valid Beijing date and time.", error);

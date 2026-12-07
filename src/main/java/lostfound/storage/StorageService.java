@@ -26,7 +26,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-/** Stores users and complete thread folders under one movable data root. */
+/**
+ * Stores users and complete thread folders under one movable data root.
+ * Java Properties provides key/value text storage and escapes multiline content.
+ * Services decide when to save; this class converts records to and from files.
+ */
 public class StorageService {
     private final Path dataDirectory;
     private final Path threadDirectory;
@@ -59,6 +63,7 @@ public class StorageService {
         if (Files.notExists(userDirectory)) {
             return users;
         }
+        // try-with-resources closes the directory stream even when loading throws.
         try (DirectoryStream<Path> files = Files.newDirectoryStream(userDirectory, "*.properties")) {
             for (Path file : files) {
                 try {
@@ -67,6 +72,7 @@ public class StorageService {
                     if (!admin.equals("true") && !admin.equals("false")) {
                         throw new IllegalArgumentException("isAdmin must be true or false.");
                     }
+                    // Constructors validate loaded records just like newly entered data.
                     User user = new User(required(properties, "netID"),
                             required(properties, "username"), Boolean.parseBoolean(admin));
                     if (!file.getFileName().toString().equals(user.getNetID() + ".properties")) {
@@ -108,6 +114,7 @@ public class StorageService {
             try {
                 removeFolder(folder);
             } catch (IOException cleanupError) {
+                // Preserve the original failure and attach the cleanup failure for diagnosis.
                 error.addSuppressed(cleanupError);
             }
             throw error;
@@ -120,6 +127,7 @@ public class StorageService {
             return threads;
         }
 
+        // These sets detect reused IDs across folders, including posts in different threads.
         Set<Long> threadIDs = new HashSet<>();
         Set<Long> postIDs = new HashSet<>();
         // Only numeric thread folders are records; placeholders and deletion remnants are ignored.
@@ -155,6 +163,7 @@ public class StorageService {
         saveProperties(threadFile(thread.getThreadID()), toProperties(thread));
     }
 
+    /** Writes beside the target so the final atomic move stays on the same filesystem. */
     private void saveProperties(Path target, Properties properties) throws IOException {
         Files.createDirectories(target.getParent());
         Path temporary = Files.createTempFile(target.getParent(), "record-", ".tmp");
@@ -169,6 +178,7 @@ public class StorageService {
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
         } finally {
+            // On success the move consumed the temp file; on failure remove the leftover.
             Files.deleteIfExists(temporary);
         }
     }
@@ -187,6 +197,7 @@ public class StorageService {
 
     private void removeFolder(Path folder) throws IOException {
         try (Stream<Path> paths = Files.walk(folder)) {
+            // Delete children before parents because directories must be empty to delete.
             List<Path> entries = paths.sorted(Comparator.reverseOrder()).toList();
             for (Path entry : entries) {
                 Files.delete(entry);
@@ -201,8 +212,10 @@ public class StorageService {
         return threadDirectory.resolve(Long.toString(threadID)).resolve("thread.properties");
     }
 
+    /** Converts objects to strings using the same keys that readThread expects. */
     private Properties toProperties(DiscussionThread thread) {
         Properties properties = new Properties();
+        // This is the file format version, independent of comment-only app releases.
         properties.setProperty("formatVersion", "0.3.0");
         properties.setProperty("threadID", Long.toString(thread.getThreadID()));
         properties.setProperty("authorID", thread.getAuthorID());
@@ -221,6 +234,7 @@ public class StorageService {
         }
         List<String> tagNames = new ArrayList<>();
         Set<ItemTag> tags = thread.getTags();
+        // Enum declaration order makes tag output consistent despite HashSet iteration order.
         for (ItemTag tag : ItemTag.values()) {
             if (tags.contains(tag)) {
                 tagNames.add(tag.name());
@@ -231,6 +245,7 @@ public class StorageService {
         properties.setProperty("mainPostID", Long.toString(thread.getMainPost().getPostID()));
 
         for (Post post : thread.getPosts()) {
+            // Prefixes group fields, for example posts.12.authorID and posts.12.postContent.
             String prefix = "posts." + post.getPostID() + ".";
             properties.setProperty(prefix + "postID", Long.toString(post.getPostID()));
             properties.setProperty(prefix + "threadID", Long.toString(post.getThreadID()));
@@ -245,6 +260,7 @@ public class StorageService {
         return properties;
     }
 
+    /** Parses saved strings, then lets the model validate the reconstructed record. */
     private DiscussionThread readThread(Path file) throws IOException {
         try {
             Properties properties = readProperties(file);
@@ -258,6 +274,7 @@ public class StorageService {
             }
             String authorID = required(properties, "authorID");
             String title = required(properties, "title");
+            // valueOf converts a saved enum name back to its constant and rejects unknown names.
             ThreadType threadType = ThreadType.valueOf(required(properties, "threadType"));
             String location = required(properties, "location");
             LocalDateTime expirationTime = parseOptionalTime(required(properties, "expirationTime"));
@@ -327,12 +344,15 @@ public class StorageService {
         return value.isEmpty() ? null : LocalDateTime.parse(value);
     }
 
+    /** Collects each post group once, although each group has several property keys. */
     private Set<Long> savedPostIDs(Properties properties) {
         Set<Long> ids = new HashSet<>();
         for (String key : properties.stringPropertyNames()) {
             if (!key.startsWith("posts.")) {
                 continue;
             }
+            // split uses a regular expression: escape the dot to match a literal period.
+            // The limit keeps everything after the second dot in the field-name part.
             String[] parts = key.split("\\.", 3);
             if (parts.length != 3 || parts[2].isEmpty()) {
                 throw new IllegalArgumentException("Invalid post property: " + key);
@@ -346,6 +366,7 @@ public class StorageService {
         return ids;
     }
 
+    // Empty values are valid for optional fields; only an absent key is rejected here.
     private String required(Properties properties, String key) {
         String value = properties.getProperty(key);
         if (value == null) {
