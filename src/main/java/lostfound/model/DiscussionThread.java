@@ -21,7 +21,6 @@ public final class DiscussionThread {
     private final ThreadType threadType;
     private final String location;
     private final List<String> attachmentPaths;
-    private final LocalDateTime expirationTime;
     private final boolean rewardOffered;
     private final ThreadStatus status;
     private final String completedBy;
@@ -38,13 +37,12 @@ public final class DiscussionThread {
      * Copies incoming collections so callers cannot alter this snapshot later.
      *
      * @param mainPostID the original post, which must have no parent
-     * @param expirationTime null means the thread never expires
      * @param status the stored state, either OPEN or COMPLETED
      */
     public DiscussionThread(long threadID, String authorID, String title,
                             LocalDateTime creationTime, long mainPostID, List<Post> posts,
                             ThreadType threadType, String location, List<String> attachmentPaths,
-                            Set<ItemTag> tags, LocalDateTime expirationTime, boolean rewardOffered,
+                            Set<ItemTag> tags, boolean rewardOffered,
                             ThreadStatus status, String completedBy, LocalDateTime completionTime) {
         if (tags == null || tags.isEmpty() || new HashSet<>(tags).contains(null)) {
             throw new IllegalArgumentException("Select at least one tag; tags must not contain null.");
@@ -86,13 +84,10 @@ public final class DiscussionThread {
         if (creationTime == null || posts == null || posts.isEmpty()) {
             throw new IllegalArgumentException("A thread needs a creation time and posts.");
         }
-        if (expirationTime != null && !expirationTime.isAfter(creationTime)) {
-            throw new IllegalArgumentException("Expiration must be after thread creation.");
-        }
         if (rewardOffered && threadType != ThreadType.LOST) {
             throw new IllegalArgumentException("Only LOST threads can offer a reward.");
         }
-        if (status == null || status == ThreadStatus.OVERDUE) {
+        if (status == null) {
             throw new IllegalArgumentException("Saved status must be OPEN or COMPLETED.");
         }
         if (status == ThreadStatus.COMPLETED) {
@@ -111,7 +106,6 @@ public final class DiscussionThread {
         this.location = location;
         // ArrayList preserves attachment order; HashSet keeps tags unique.
         this.attachmentPaths = new ArrayList<>(attachmentPaths);
-        this.expirationTime = expirationTime;
         this.rewardOffered = rewardOffered;
         this.status = status;
         this.completedBy = completedBy;
@@ -189,27 +183,16 @@ public final class DiscussionThread {
         return new ArrayList<>(attachmentPaths);
     }
 
-    public LocalDateTime getExpirationTime() {
-        return expirationTime;
-    }
 
     public boolean isRewardOffered() {
         return rewardOffered;
     }
 
-    /** Returns the saved state, which does not include calculated expiration. */
+    /** Returns the saved OPEN or COMPLETED state. */
     public ThreadStatus getStatus() {
         return status;
     }
 
-    /** Returns the display state; expiration takes effect at the exact deadline. */
-    public ThreadStatus getStatus(LocalDateTime now) {
-        if (status == ThreadStatus.COMPLETED) {
-            return status;
-        }
-        return expirationTime != null && !now.isBefore(expirationTime)
-                ? ThreadStatus.OVERDUE : ThreadStatus.OPEN;
-    }
 
     public String getCompletedBy() {
         return completedBy;
@@ -255,21 +238,15 @@ public final class DiscussionThread {
         posts.add(post);
         return new DiscussionThread(threadID, authorID, title, creationTime,
                 mainPost.getPostID(), posts, threadType, location, attachmentPaths, tags,
-                expirationTime, rewardOffered, status, completedBy, completionTime);
+                rewardOffered, status, completedBy, completionTime);
     }
 
-    /** Creates a replacement snapshot; the service must still save it. */
-    public DiscussionThread withExpirationTime(LocalDateTime expiration) {
-        return new DiscussionThread(threadID, authorID, title, creationTime,
-                mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
-                expiration, rewardOffered, status, completedBy, completionTime);
-    }
 
     /** Reuses constructor validation, including the rule that only LOST offers rewards. */
     public DiscussionThread withRewardOffered(boolean offered) {
         return new DiscussionThread(threadID, authorID, title, creationTime,
                 mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
-                expirationTime, offered, status, completedBy, completionTime);
+                offered, status, completedBy, completionTime);
     }
 
     /** Creates the permanent COMPLETED state with the completing user's ID and time. */
@@ -279,6 +256,6 @@ public final class DiscussionThread {
         }
         return new DiscussionThread(threadID, authorID, title, creationTime,
                 mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
-                expirationTime, rewardOffered, ThreadStatus.COMPLETED, userID, time);
+                rewardOffered, ThreadStatus.COMPLETED, userID, time);
     }
 }

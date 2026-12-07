@@ -195,7 +195,6 @@ class StorageServiceTest {
     @CsvSource({
             "threadID, 2", "threadType, INVALID", "location, ' '", "status, INVALID",
             "status, OVERDUE", "status, COMPLETED", "rewardOffered, maybe",
-            "expirationTime, nonsense", "expirationTime, 2026-12-05T16:30",
             "completedBy, demo123", "completionTime, 2026-12-06T16:30",
             "attachmentCount, -1", "formatVersion, 0.1.0",
             "mainPostID, 999", "posts.1.authorID, missing", "posts.1.threadID, 2",
@@ -213,7 +212,7 @@ class StorageServiceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"formatVersion", "threadID", "authorID", "title", "location", "tags",
-            "expirationTime", "rewardOffered", "status", "completedBy", "completionTime", "attachmentCount"})
+            "rewardOffered", "status", "completedBy", "completionTime", "attachmentCount"})
     void missingFieldsAreRejectedWithoutInventingValues(String key) throws IOException {
         create(List.of());
         Properties properties = read(metadata(1));

@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Set;
 import lostfound.enums.ItemTag;
 
-/** Main Swing window: collects filters and displays cards returned by the service. */
+/** Home window: starts a new thread, applies filters, and opens thread actions. */
 public final class MainWindow extends JFrame {
     private final ThreadService service;
     private final JComboBox<String> type = new JComboBox<>(new String[]{"All", "Lost", "Found"});
@@ -19,7 +19,6 @@ public final class MainWindow extends JFrame {
     private final JPanel cards = new JPanel(new GridLayout(0, 3, 18, 18));
     private final JLabel status = new JLabel();
     private final JScrollPane scroll;
-    private final Timer statusTimer;
     // Keep applied filters separate from controls the user is still changing.
     // null represents "All" types; an empty tag set imposes no tag restriction.
     private ThreadType appliedType;
@@ -56,6 +55,15 @@ public final class MainWindow extends JFrame {
         UiStyle.button(create, true);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
         actions.add(create);
+        JButton logout = new JButton("Log Out");
+        UiStyle.button(logout, false);
+        logout.addActionListener(e -> {
+            // Dispose owned dialogs so no old identity or reply target can be reused.
+            for (Window window : getOwnedWindows()) window.dispose();
+            dispose();
+            lostfound.Main.showLogin();
+        });
+        actions.add(logout);
         introduction.add(actions, BorderLayout.EAST);
         header.add(introduction, BorderLayout.CENTER);
         JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
@@ -92,20 +100,10 @@ public final class MainWindow extends JFrame {
         setMinimumSize(new Dimension(800, 550));
         setLocationRelativeTo(null);
         refreshThreadList();
-        // Expiration is a label, so refresh it even when the user leaves the window open.
-        // javax.swing.Timer runs its callback on the EDT, so updating controls is safe.
-        statusTimer = new Timer(60000, e -> refreshThreadList());
-        statusTimer.start();
-    }
-
-    /** Stops this window's periodic work when it is disposed. */
-    @Override
-    public void dispose() {
-        statusTimer.stop();
-        super.dispose();
     }
 
     private void applyFilters() {
+        // Filter controls take effect only after Apply Filters is clicked.
         appliedType = type.getSelectedIndex() == 0 ? null
                 : type.getSelectedIndex() == 1 ? ThreadType.LOST : ThreadType.FOUND;
         appliedTags = tags.selectedTags();
@@ -116,6 +114,8 @@ public final class MainWindow extends JFrame {
     void refreshThreadList() {
         cards.removeAll();
         List<DiscussionThread> matches = service.searchThreads(appliedType, appliedTags);
+        // Completed threads stay saved but are not shown in the home list.
+        matches.removeIf(thread -> thread.getStatus() != lostfound.enums.ThreadStatus.OPEN);
         for (DiscussionThread thread : matches) {
             // Pass actions to each card so the window remains responsible for dialogs.
             cards.add(new ThreadCard(thread, service, () -> showThread(thread.getThreadID()),

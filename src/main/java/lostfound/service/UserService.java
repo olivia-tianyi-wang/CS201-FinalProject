@@ -46,6 +46,21 @@ public final class UserService {
         return user;
     }
 
+    /** Demo sign-in saves the identity without passwords; privileges stay unchanged. */
+    public User signIn(String netID, String name) throws IOException {
+        netID = netID.strip();
+        name = name.strip();
+        for (User existing : users.values()) {
+            if (existing.getNetID().equalsIgnoreCase(netID)) {
+                User updated = new User(existing.getNetID(), name, existing.isAdmin());
+                storage.saveUser(updated);
+                users.put(updated.getNetID(), updated);
+                return updated;
+            }
+        }
+        return createUser(netID, name);
+    }
+
     public User getUser(String netID) {
         User user = users.get(netID);
         if (user == null) {

@@ -81,7 +81,7 @@ public final class ThreadService {
         nextPostID = largestPostID + 1;
     }
 
-    /** Creates a thread with a one-month deadline and no reward. */
+    /** Creates a thread with a no deadline and no reward. */
     public DiscussionThread createThread(String title, String mainPostText,
                                          ThreadType threadType, String location,
                                          List<Path> attachments, Set<ItemTag> tags) throws IOException {
@@ -92,23 +92,6 @@ public final class ThreadService {
                                          ThreadType threadType, String location,
                                          List<Path> attachments, Set<ItemTag> tags, boolean rewardOffered)
             throws IOException {
-        return createThread(title, mainPostText, threadType, location, attachments, tags,
-                null, rewardOffered, true);
-    }
-
-    /** A null expiration explicitly means never expires; attachments may be empty. */
-    public DiscussionThread createThread(String title, String mainPostText,
-                                         ThreadType threadType, String location, List<Path> attachments,
-                                         Set<ItemTag> tags, LocalDateTime expirationTime,
-                                         boolean rewardOffered) throws IOException {
-        return createThread(title, mainPostText, threadType, location, attachments, tags,
-                expirationTime, rewardOffered, false);
-    }
-
-    private DiscussionThread createThread(String title, String mainPostText,
-                                          ThreadType threadType, String location, List<Path> attachments,
-                                          Set<ItemTag> tags, LocalDateTime expirationTime,
-                                          boolean rewardOffered, boolean defaultExpiration) throws IOException {
         if (attachments == null) {
             throw new IllegalArgumentException("Attachment list is required; it may be empty.");
         }
@@ -129,20 +112,14 @@ public final class ThreadService {
                     + String.format(Locale.ROOT, "%03d", i + 1) + extension);
         }
         LocalDateTime createdAt = now();
-        if (defaultExpiration) {
-            expirationTime = createdAt.plusMonths(1);
-        }
-        if (expirationTime != null && !expirationTime.isAfter(createdAt)) {
-            throw new IllegalArgumentException("Expiration must be in the future, or choose never expires.");
-        }
         // The thread and its main post share one timestamp and have separate IDs.
         Post mainPost = new Post(nextPostID, nextThreadID, currentUser.getNetID(), null,
-                mainPostText, createdAt);
+                mainPostText, createdAt, currentUser.getUsername());
         List<Post> posts = new ArrayList<>();
         posts.add(mainPost);
         DiscussionThread thread = new DiscussionThread(nextThreadID, currentUser.getNetID(),
                 title, createdAt, nextPostID, posts, threadType, location, paths, tags,
-                expirationTime, rewardOffered, ThreadStatus.OPEN, null, null);
+                rewardOffered, ThreadStatus.OPEN, null, null);
 
         storage.createThread(thread, sources);
         // Publish only after the complete thread has reached disk.
@@ -218,7 +195,7 @@ public final class ThreadService {
         currentThread.getPost(targetID);
 
         Post post = new Post(nextPostID, threadID, currentUser.getNetID(),
-                targetID, postContent, now());
+                targetID, postContent, now(), currentUser.getUsername());
         DiscussionThread updatedThread = currentThread.withPost(post);
         storage.saveThread(updatedThread);
         // If saveThread throws, the original snapshot remains in threadMap.
@@ -228,7 +205,7 @@ public final class ThreadService {
     }
 
     public void deleteThread(long threadID) throws IOException {
-        requireCreator(getThread(threadID));
+        getThread(threadID); // Check existence; deletion is available to every signed-in user.
         storage.deleteThread(threadID);
         // A failed file deletion must not make the thread disappear from memory.
         threadMap.remove(threadID);
@@ -252,7 +229,7 @@ public final class ThreadService {
     }
 
     public ThreadStatus getStatus(long threadID) {
-        return getThread(threadID).getStatus(now());
+        return getThread(threadID).getStatus();
     }
 
     public Path resolveAttachment(String relativePath) {
@@ -263,22 +240,15 @@ public final class ThreadService {
         return currentUser.getNetID().equals(getThread(threadID).getAuthorID());
     }
 
-    public DiscussionThread updateExpiration(long threadID, LocalDateTime expirationTime) throws IOException {
-        DiscussionThread thread = getEditableThread(threadID);
-        if (expirationTime != null && !expirationTime.isAfter(now())) {
-            throw new IllegalArgumentException("New expiration must be in the future, or choose never expires.");
-        }
-        return saveReplacement(thread.withExpirationTime(expirationTime));
-    }
 
     public DiscussionThread updateRewardOffered(long threadID, boolean offered) throws IOException {
         return saveReplacement(getEditableThread(threadID).withRewardOffered(offered));
     }
 
-    /** Only the creator can record completion, including who helped and when. */
+    /** Every signed-in user can complete an OPEN thread without changing its author. */
     public DiscussionThread completeThread(long threadID, String completedBy, LocalDateTime completionTime)
             throws IOException {
-        DiscussionThread thread = getEditableThread(threadID);
+        DiscussionThread thread = getOpenThread(threadID);
         users.getUser(completedBy);
         if (completionTime == null || completionTime.isAfter(now())) {
             throw new IllegalArgumentException("Completion time is required and cannot be in the future.");
@@ -286,10 +256,15 @@ public final class ThreadService {
         return saveReplacement(thread.withCompletion(completedBy, completionTime));
     }
 
-    // Enforce permissions in the service even when the UI disables the same buttons.
+    // Reward editing retains its existing creator restriction.
     private DiscussionThread getEditableThread(long threadID) {
-        DiscussionThread thread = getThread(threadID);
+        DiscussionThread thread = getOpenThread(threadID);
         requireCreator(thread);
+        return thread;
+    }
+
+    private DiscussionThread getOpenThread(long threadID) {
+        DiscussionThread thread = getThread(threadID);
         if (thread.getStatus() == ThreadStatus.COMPLETED) {
             throw new IllegalStateException("A completed thread cannot be reopened or edited.");
         }
@@ -302,7 +277,7 @@ public final class ThreadService {
         }
     }
 
-    /** Centralizes the save-first rule used by expiration, reward and completion edits. */
+    /** Centralizes the save-first rule used by reward and completion edits. */
     private DiscussionThread saveReplacement(DiscussionThread candidate) throws IOException {
         storage.saveThread(candidate);
         threadMap.put(candidate.getThreadID(), candidate);

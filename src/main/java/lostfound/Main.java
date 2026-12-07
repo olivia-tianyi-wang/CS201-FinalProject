@@ -6,7 +6,7 @@ import lostfound.storage.StorageService;
 import javax.swing.*;
 import java.nio.file.Path;
 
-/** Starts the Swing app as the explicitly configured Test Admin user. */
+/** Starts the Swing app with a demo identity. */
 public final class Main {
     // This class only starts the app; no Main objects need to be created.
     private Main() { }
@@ -17,17 +17,23 @@ public final class Main {
         // invokeLater schedules window creation on that thread.
         SwingUtilities.invokeLater(() -> {
             lostfound.ui.UiStyle.install();
-            try {
-                // Relative paths start at the directory from which Java was launched.
-                StorageService storage = new StorageService(Path.of("data"));
-                UserService users = new UserService(storage);
-                // Share these services so every window sees the same in-memory records.
-                ThreadService service = new ThreadService(users.getUser("demo123"), users, storage);
-                new lostfound.ui.MainWindow(service).setVisible(true);
-            } catch (Exception error) {
-                JOptionPane.showMessageDialog(null, error.getMessage(), "Startup failed",
-                        JOptionPane.ERROR_MESSAGE);
-            }
+            showLogin();
         });
+    }
+
+    /** Rebuild services for each identity while sharing the same local data directory. */
+    public static void showLogin() {
+        String[] identity = lostfound.ui.LoginDialog.showLogin();
+        if (identity == null) return;
+        try {
+            StorageService storage = new StorageService(Path.of("data"));
+            UserService users = new UserService(storage);
+            // Pass the signed-in user to all posting and permission operations.
+            ThreadService service = new ThreadService(users.signIn(identity[0], identity[1]), users, storage);
+            new lostfound.ui.MainWindow(service).setVisible(true);
+        } catch (Exception error) {
+            JOptionPane.showMessageDialog(null, error.getMessage(), "Startup failed", JOptionPane.ERROR_MESSAGE);
+            showLogin();
+        }
     }
 }

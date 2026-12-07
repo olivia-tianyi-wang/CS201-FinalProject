@@ -8,6 +8,7 @@ public final class Post {
     private final long postID;
     private final long threadID;
     private final String authorID;
+    private final String authorName;
     // Long is the object form of long. It can be null for the original main post.
     // A reply stores its parent's ID. The UI builds a tree from these references.
     private final Long parentPostID;
@@ -22,6 +23,11 @@ public final class Post {
      */
     public Post(long postID, long threadID, String authorID, Long parentPostID,
                 String postContent, LocalDateTime creationTime) {
+        this(postID, threadID, authorID, parentPostID, postContent, creationTime, null);
+    }
+
+    public Post(long postID, long threadID, String authorID, Long parentPostID,
+                String postContent, LocalDateTime creationTime, String authorName) {
         if (postID <= 0 || threadID <= 0) {
             throw new IllegalArgumentException("Post and thread IDs must be positive.");
         }
@@ -41,6 +47,7 @@ public final class Post {
         this.postID = postID;
         this.threadID = threadID;
         this.authorID = authorID;
+        this.authorName = authorName;
         this.parentPostID = parentPostID;
         // Validate without trimming: the user's spaces and line breaks are data.
         this.postContent = postContent;
@@ -57,6 +64,11 @@ public final class Post {
 
     public String getAuthorID() {
         return authorID;
+    }
+
+    /** Names are snapshots; older posts fall back to their NetID. */
+    public String getAuthorName() {
+        return authorName == null || authorName.isBlank() ? authorID : authorName;
     }
 
     public Long getParentPostID() {

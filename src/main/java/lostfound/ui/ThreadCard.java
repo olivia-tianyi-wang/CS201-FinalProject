@@ -37,12 +37,9 @@ final class ThreadCard extends JPanel {
         location.setForeground(new Color(0x64748B));
         text.add(location);
         text.add(Box.createVerticalStrut(6));
-        JLabel state = label("Status: " + thread.getStatus(service.now()));
+        JLabel state = label("Status: " + thread.getStatus());
         state.setForeground(new Color(0x64748B));
         text.add(state);
-        text.add(label(thread.getExpirationTime() == null ? "Never expires"
-                : "Expires: " + thread.getExpirationTime().format(
-                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))));
         if (thread.isRewardOffered()) text.add(label("Reward offered"));
         text.add(Box.createVerticalStrut(8));
         JPanel tagLabels = new JPanel(new GridLayout(0, 1, 0, 4));
@@ -63,6 +60,7 @@ final class ThreadCard extends JPanel {
 
         JButton details = new JButton("View Details");
         UiStyle.button(details, true);
+        // The window opens the details or reply dialog when these callbacks run.
         details.addActionListener(e -> openDetails.run());
         JPanel footer = new JPanel(new BorderLayout(0, 10));
         JSeparator divider = new JSeparator();

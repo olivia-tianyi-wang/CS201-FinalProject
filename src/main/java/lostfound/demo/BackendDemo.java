@@ -31,7 +31,6 @@ public final class BackendDemo {
         Files.delete(attachment);
         service.createPost(thread.getThreadID(), null, "I found it.");
         service.updateRewardOffered(thread.getThreadID(), true);
-        service.updateExpiration(thread.getThreadID(), null);
         service.completeThread(thread.getThreadID(), "demo123", service.now());
         // A fresh service reloads from disk, demonstrating persistence across sessions.
         ThreadService reopened = new ThreadService(users.getUser("demo123"), storage);

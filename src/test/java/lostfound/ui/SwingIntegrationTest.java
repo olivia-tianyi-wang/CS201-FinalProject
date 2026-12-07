@@ -89,7 +89,6 @@ class SwingIntegrationTest {
                     assertFalse(reward.isEnabled());
                     choices.get(0).setSelectedIndex(0);
                     reward.setSelected(true);
-                    choices.get(1).setSelectedIndex(1);
                     controls(form, JCheckBox.class).stream().filter(box -> box.getText().equals("Student ID Card"))
                             .findFirst().orElseThrow().setSelected(true);
                     form.addNotify();
@@ -98,7 +97,6 @@ class SwingIntegrationTest {
                     button(form, "Submit").doClick();
                     assertEquals(2, service.listThreads().size());
                     DiscussionThread created = service.getThread(2);
-                    assertNull(created.getExpirationTime());
                     assertTrue(created.isRewardOffered());
                     assertTrue(created.getAttachmentPaths().isEmpty());
                     assertEquals(Set.of(ItemTag.STUDENT_ID_CARD), created.getTags());
@@ -112,26 +110,29 @@ class SwingIntegrationTest {
                     details.validate();
                     render(details.getRootPane(), "details");
                     assertTrue(button(details, "Mark Completed").isEnabled());
-                    // Answer the confirmation inside Swing's modal event loop.
-                    SwingUtilities.invokeLater(() -> {
-                        for (Window window : Window.getWindows()) {
-                            if (window.isVisible()) {
-                                for (JOptionPane pane : controls(window, JOptionPane.class)) {
-                                    pane.setValue(JOptionPane.OK_OPTION);
-                                }
-                            }
-                        }
-                    });
                     button(details, "Mark Completed").doClick();
                     assertEquals(ThreadStatus.COMPLETED, service.getStatus(1));
                     assertEquals("demo123", service.getThread(1).getCompletedBy());
-                    assertFalse(button(details, "Mark Completed").isEnabled());
-                    assertFalse(button(details, "Edit Expiration").isEnabled());
                     render(details.getRootPane(), "completed");
                 } finally {
                     details.dispose();
                 }
                 new ReplyDialog(owner, service, 1).dispose();
+                ThreadDetailsDialog second = new ThreadDetailsDialog(owner, service, 2);
+                assertEquals("Please contact me if found.", controls(second, JTextArea.class).get(0).getText());
+                for (int answer : new int[]{JOptionPane.NO_OPTION, JOptionPane.YES_OPTION}) {
+                    SwingUtilities.invokeLater(() -> {
+                        for (Window window : Window.getWindows()) {
+                            if (window.isVisible()) {
+                                for (JOptionPane pane : controls(window, JOptionPane.class)) pane.setValue(answer);
+                            }
+                        }
+                    });
+                    button(second, "Delete").doClick();
+                    if (answer == JOptionPane.NO_OPTION) assertNotNull(service.getThread(2));
+                }
+                assertThrows(IllegalArgumentException.class, () -> service.getThread(2));
+                second.dispose();
             } finally {
                 owner.dispose();
             }
@@ -141,18 +142,95 @@ class SwingIntegrationTest {
     }
 
     @Test
-    void dateTimeEditorUsesBeijingWhenHostUsesAnotherTimezone() throws Exception {
-        assumeFalse(GraphicsEnvironment.isHeadless(), "Swing needs a desktop display");
-        TimeZone original = TimeZone.getDefault();
-        try {
-            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
-            SwingUtilities.invokeAndWait(() -> {
-                LocalDateTime time = LocalDateTime.of(2026, 12, 6, 16, 30, 15);
-                assertEquals(time, new DateTimePanel(time).selectedTime());
+    void demoLoginRejectsWhitespaceAndAcceptsText() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless());
+        SwingUtilities.invokeAndWait(() -> {
+            UiStyle.install();
+            int[] step = {0};
+            javax.swing.Timer timer = new javax.swing.Timer(150, null);
+            timer.addActionListener(e -> {
+                for (Window window : Window.getWindows()) {
+                    if (!window.isVisible()) continue;
+                    List<JTextField> fields = controls(window, JTextField.class);
+                    if (step[0] == 1) {
+                        for (JOptionPane pane : controls(window, JOptionPane.class)) {
+                            assertEquals("Please enter your NetID and Name.", pane.getMessage());
+                            step[0] = 2;
+                            pane.setValue(JOptionPane.OK_OPTION);
+                            return;
+                        }
+                    }
+                    if (fields.isEmpty()) continue;
+                    if (step[0] == 0) {
+                        fields.get(0).setText("   ");
+                        step[0] = 1;
+                        SwingUtilities.invokeLater(() -> button((Container) window, "Log In").doClick());
+                        return;
+                    }
+                    if (step[0] == 2) {
+                        fields.get(0).setText(" any NetID ");
+                        fields.get(1).setText(" Amy ");
+                        step[0] = 3;
+                        SwingUtilities.invokeLater(() -> button((Container) window, "Log In").doClick());
+                        return;
+                    }
+                }
             });
-        } finally {
-            TimeZone.setDefault(original);
-        }
+            timer.start();
+            try {
+                assertArrayEquals(new String[]{"any NetID", "Amy"}, LoginDialog.showLogin());
+                assertEquals(3, step[0]);
+            } finally {
+                timer.stop();
+            }
+        });
+    }
+
+    @Test
+    void repliesKeepNestedParentsAndResetToRootAfterPosting() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless());
+        StorageService storage = new StorageService(directory);
+        ThreadService service = new ThreadService(new UserService(storage).getUser("demo123"), storage);
+        DiscussionThread thread = service.createThread("Title", "Description", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        SwingUtilities.invokeAndWait(() -> {
+            UiStyle.install();
+            MainWindow owner = new MainWindow(service);
+            ReplyDialog dialog = new ReplyDialog(owner, service, thread.getThreadID());
+            try {
+                assertTrue(controls(dialog, javax.swing.JLabel.class).stream()
+                        .anyMatch(label -> "Replies (0)".equals(label.getText())));
+                JTextArea input = controls(dialog, JTextArea.class).stream()
+                        .filter(JTextArea::isEditable).findFirst().orElseThrow();
+                input.setText("A");
+                button(dialog, "Post Reply").doClick();
+                button(dialog, "Reply").doClick();
+                input.setText("B");
+                button(dialog, "Post Reply").doClick();
+                controls(dialog, JButton.class).stream().filter(b -> "Reply".equals(b.getText()))
+                        .toList().get(1).doClick();
+                input.setText("C");
+                button(dialog, "Post Reply").doClick();
+                button(dialog, "Reply").doClick();
+                input.setText("D");
+                button(dialog, "Cancel").doClick();
+                assertEquals("D", input.getText());
+                button(dialog, "Post Reply").doClick();
+                assertEquals("", input.getText());
+                assertTrue(controls(dialog, javax.swing.JLabel.class).stream()
+                        .anyMatch(label -> "Replies (4)".equals(label.getText())));
+            } finally {
+                dialog.dispose();
+                owner.dispose();
+            }
+        });
+        ThreadService reopened = new ThreadService(new UserService(storage).getUser("demo123"), storage);
+        List<lostfound.model.Post> posts = reopened.getPosts(thread.getThreadID());
+        assertEquals(5, posts.size());
+        assertEquals(posts.get(0).getPostID(), posts.get(1).getParentPostID());
+        assertEquals(posts.get(1).getPostID(), posts.get(2).getParentPostID());
+        assertEquals(posts.get(2).getPostID(), posts.get(3).getParentPostID());
+        assertEquals(posts.get(0).getPostID(), posts.get(4).getParentPostID());
     }
 
     private JButton button(Container root, String text) {

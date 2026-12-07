@@ -222,7 +222,6 @@ public class StorageService {
         properties.setProperty("title", thread.getTitle());
         properties.setProperty("threadType", thread.getThreadType().name());
         properties.setProperty("location", thread.getLocation());
-        properties.setProperty("expirationTime", optionalTime(thread.getExpirationTime()));
         properties.setProperty("rewardOffered", Boolean.toString(thread.isRewardOffered()));
         properties.setProperty("status", thread.getStatus().name());
         properties.setProperty("completedBy", thread.getCompletedBy() == null ? "" : thread.getCompletedBy());
@@ -250,6 +249,7 @@ public class StorageService {
             properties.setProperty(prefix + "postID", Long.toString(post.getPostID()));
             properties.setProperty(prefix + "threadID", Long.toString(post.getThreadID()));
             properties.setProperty(prefix + "authorID", post.getAuthorID());
+            properties.setProperty(prefix + "authorName", post.getAuthorName());
             // An empty value represents null only for the main post.
             String parentID = post.getParentPostID() == null
                     ? "" : Long.toString(post.getParentPostID());
@@ -277,7 +277,6 @@ public class StorageService {
             // valueOf converts a saved enum name back to its constant and rejects unknown names.
             ThreadType threadType = ThreadType.valueOf(required(properties, "threadType"));
             String location = required(properties, "location");
-            LocalDateTime expirationTime = parseOptionalTime(required(properties, "expirationTime"));
             String reward = required(properties, "rewardOffered");
             if (!reward.equals("true") && !reward.equals("false")) {
                 throw new IllegalArgumentException("rewardOffered must be true or false.");
@@ -314,12 +313,13 @@ public class StorageService {
                 Long parentID = parentText.isEmpty() ? null : positiveID(parentText);
                 String content = required(properties, prefix + "postContent");
                 LocalDateTime postTime = LocalDateTime.parse(required(properties, prefix + "creationTime"));
-                posts.add(new Post(postID, postThreadID, postAuthorID, parentID, content, postTime));
+                posts.add(new Post(postID, postThreadID, postAuthorID, parentID, content, postTime, properties.getProperty(prefix + "authorName")));
             }
 
+            // Legacy expirationTime properties are ignored; old records remain readable.
             // The model also checks main-post, author and reply-reference integrity.
             return new DiscussionThread(threadID, authorID, title, creationTime,
-                    mainPostID, posts, threadType, location, attachments, tags, expirationTime,
+                    mainPostID, posts, threadType, location, attachments, tags,
                     Boolean.parseBoolean(reward), status, completedBy.isEmpty() ? null : completedBy,
                     completionTime);
         } catch (IllegalArgumentException | DateTimeException exception) {
