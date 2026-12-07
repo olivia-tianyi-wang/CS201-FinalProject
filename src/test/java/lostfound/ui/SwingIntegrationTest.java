@@ -51,7 +51,7 @@ class SwingIntegrationTest {
         // A failed assumption skips this case on machines without a graphical display.
         assumeFalse(GraphicsEnvironment.isHeadless(), "Swing needs a desktop display");
         StorageService storage = new StorageService(directory.resolve("data"));
-        ThreadService service = new ThreadService(new UserService(storage).getUser("demo123"), storage,
+        ThreadService service = new ThreadService(new UserService(storage).signIn("demo123", "Test Admin"), storage,
                 Clock.fixed(Instant.parse("2026-12-06T08:30:00Z"), ZoneOffset.UTC));
         Path image = directory.resolve("photo.png");
         BufferedImage sample = new BufferedImage(200, 100, BufferedImage.TYPE_INT_RGB);
@@ -190,7 +190,7 @@ class SwingIntegrationTest {
     void repliesKeepNestedParentsAndResetToRootAfterPosting() throws Exception {
         assumeFalse(GraphicsEnvironment.isHeadless());
         StorageService storage = new StorageService(directory);
-        ThreadService service = new ThreadService(new UserService(storage).getUser("demo123"), storage);
+        ThreadService service = new ThreadService(new UserService(storage).signIn("demo123", "Test Admin"), storage);
         DiscussionThread thread = service.createThread("Title", "Description", ThreadType.LOST,
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
         SwingUtilities.invokeAndWait(() -> {

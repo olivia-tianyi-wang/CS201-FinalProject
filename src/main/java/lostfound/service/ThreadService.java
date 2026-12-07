@@ -81,7 +81,7 @@ public final class ThreadService {
         nextPostID = largestPostID + 1;
     }
 
-    /** Creates a thread with a no deadline and no reward. */
+    /** Creates a thread without a reward. */
     public DiscussionThread createThread(String title, String mainPostText,
                                          ThreadType threadType, String location,
                                          List<Path> attachments, Set<ItemTag> tags) throws IOException {
@@ -237,7 +237,7 @@ public final class ThreadService {
     }
 
     public boolean isCreator(long threadID) {
-        return currentUser.getNetID().equals(getThread(threadID).getAuthorID());
+        return currentUser.getNetID().equalsIgnoreCase(getThread(threadID).getAuthorID());
     }
 
 
@@ -249,11 +249,11 @@ public final class ThreadService {
     public DiscussionThread completeThread(long threadID, String completedBy, LocalDateTime completionTime)
             throws IOException {
         DiscussionThread thread = getOpenThread(threadID);
-        users.getUser(completedBy);
+        User completingUser = users.getUser(completedBy);
         if (completionTime == null || completionTime.isAfter(now())) {
             throw new IllegalArgumentException("Completion time is required and cannot be in the future.");
         }
-        return saveReplacement(thread.withCompletion(completedBy, completionTime));
+        return saveReplacement(thread.withCompletion(completingUser.getNetID(), completionTime));
     }
 
     // Reward editing retains its existing creator restriction.
@@ -272,7 +272,7 @@ public final class ThreadService {
     }
 
     private void requireCreator(DiscussionThread thread) {
-        if (!currentUser.getNetID().equals(thread.getAuthorID())) {
+        if (!currentUser.getNetID().equalsIgnoreCase(thread.getAuthorID())) {
             throw new IllegalArgumentException("Only the thread creator can change this thread.");
         }
     }

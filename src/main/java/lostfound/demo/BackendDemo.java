@@ -20,9 +20,10 @@ public final class BackendDemo {
 
     public static void main(String[] args) throws IOException {
         // Temporary data lets this example run without changing the Swing app's records.
-        Path directory = Files.createTempDirectory("lost-found-v030-demo-");
+        Path directory = Files.createTempDirectory("lost-found-v100-demo-");
         StorageService storage = new StorageService(directory.resolve("data"));
         UserService users = new UserService(storage);
+        users.signIn("demo123", "Test Admin");
         ThreadService service = new ThreadService(users.getUser("demo123"), storage);
         Path attachment = Files.writeString(directory.resolve("note.txt"), "Blue umbrella");
         DiscussionThread thread = service.createThread("Lost umbrella", "Has anyone seen it?",

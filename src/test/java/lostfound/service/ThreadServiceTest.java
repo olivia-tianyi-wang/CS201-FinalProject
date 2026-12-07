@@ -49,7 +49,7 @@ class ThreadServiceTest {
         UserService users = new UserService(storage);
         creator = users.createUser("creator", "Creator");
         other = users.createUser("other", "Helper");
-        admin = users.getUser("demo123");
+        admin = users.createUser("demo123", "Test Admin");
         service = new ThreadService(creator, storage, clock);
     }
 
@@ -91,7 +91,7 @@ class ThreadServiceTest {
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
         users.createUser("newHelper", "Helper");
         tested.completeThread(thread.getThreadID(), "newHelper", createdAt);
-        assertEquals("newHelper", tested.getThread(thread.getThreadID()).getCompletedBy());
+        assertEquals("newhelper", tested.getThread(thread.getThreadID()).getCompletedBy());
         assertEquals("Helper", tested.getUser("newHelper").getUsername());
     }
 
@@ -196,11 +196,19 @@ class ThreadServiceTest {
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM)));
         assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", blank, ThreadType.LOST,
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM)));
-        assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", "Text", ThreadType.LOST,
+        assertThrows(IllegalArgumentException.class, () -> service.createThread("Title", "Text", ThreadType.FOUND,
                 blank, List.of(), Set.of(ItemTag.DAILY_ITEM)));
         assertTrue(service.listThreads().isEmpty());
         assertEquals(1, create().getThreadID());
         assertThrows(IllegalArgumentException.class, () -> service.createPost(1, null, blank));
+    }
+
+    @Test
+    void lostLocationMayBeBlankAndSurvivesReload() throws IOException {
+        DiscussionThread thread = service.createThread("Lost item", "Description", ThreadType.LOST,
+                " \t ", List.of(), Set.of(ItemTag.DAILY_ITEM));
+        assertEquals("", thread.getLocation());
+        assertEquals("", reopen(creator).getThread(thread.getThreadID()).getLocation());
     }
 
     @Test

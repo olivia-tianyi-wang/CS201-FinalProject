@@ -1,39 +1,32 @@
-# Lost and Found v0.3.0
+# Lost and Found v1.1.0
 
-A Java 17 and Swing desktop project with local user records, LOST/FOUND threads,
-replies, copied attachments, expiration labels, completion and optional LOST rewards.
-
-The current frontend starts as **Test Admin (`demo123`)**. Admin status is stored
-explicitly and gives no extra permissions in this version. Runtime data belongs
-under `data/users` and `data/threads/<threadID>` and is excluded from Git.
+The Java 17 desktop app opens at the Swing login screen. Enter a NetID and a display name to register or sign in. Signing in again with the same NetID and a new name updates the saved name. Earlier posts keep their published names. Log Out returns to the login screen.
 
 ## Build and launch
 
-Install JDK 17 or newer, then run from this project directory in PowerShell:
+Run from the project directory in PowerShell:
 
-```powershell
+~~~powershell
 .\mvnw.cmd clean verify
-java -jar target/lost-and-found-0.3.0.jar
-```
+java -jar target/lost-and-found-1.1.0.jar
+~~~
 
-On macOS/Linux use `sh ./mvnw clean verify`. The first build needs internet access
-for Maven and dependencies. Run from the same directory to reuse the same data.
-The v0.3.0 format requires fresh data; older flat thread records are not migrated.
+On macOS or Linux use `sh ./mvnw clean verify`. In an IDE, run `lostfound.Main`.
+The default build includes the desktop app and its integration tests. Tests that open windows require a display.
+
+Threads stay open until someone completes or deletes them. A completed thread disappears from the home screen and stays on disk. Any signed-in user can complete or delete a thread. A LOST thread can offer a reward and can have an empty location. FOUND threads require a location.
+
+## Saved data
+
+Run from the same working directory to reuse `data/users` and `data/threads`. The app reads thread folders from versions 0.3.0, 1.0.0 and 1.1.0. Opening a thread leaves its metadata untouched. Creating or updating one writes format 1.1.0, which older builds cannot read. Replies retain their parent IDs and images stay in their thread folders. Keep the whole data directory together when moving it. Personal records and uploaded attachments are excluded from Git.
+
+## Backend demo
+
+To package just the console demo and run backend tests, use `.\mvnw.cmd -Pbackend clean verify`. Running that JAR uses temporary data. To restore the desktop JAR, run the default clean build again.
 
 ## Design documents
 
-- [Backend design](docs/backend-v0.3.0.md): models, services, persistence and checks,
-  following the December 5 backend document's structure.
-- [Frontend design](docs/frontend-v0.3.0.md): Swing screens, service calls and limits.
-
-Earlier documents in `docs` are historical references. Source is under
-`src/main/java`, tests under `src/test/java`, and generated output under `target`.
-
-The optional console demo uses temporary data:
-
-```powershell
-java -cp target/lost-and-found-0.3.0.jar lostfound.demo.BackendDemo
-```
+See the [backend design](docs/backend-v1.1.0.md) and [frontend design](docs/frontend-v1.1.0.md). Earlier version documents describe their original releases.
 
 ## Workflow suggestions
 

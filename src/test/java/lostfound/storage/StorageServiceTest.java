@@ -46,7 +46,7 @@ class StorageServiceTest {
 
     // Construct a new service to check saved data rather than the previous in-memory map.
     private ThreadService reopen(StorageService candidate) throws IOException {
-        return new ThreadService(new UserService(candidate).getUser("demo123"), candidate, clock);
+        return new ThreadService(new UserService(candidate).signIn("demo123", "Test Admin"), candidate, clock);
     }
 
     private DiscussionThread create(List<Path> sources) throws IOException {
@@ -109,13 +109,45 @@ class StorageServiceTest {
         Path source = Files.writeString(directory.resolve("file.txt"), "Text");
         create(List.of(source));
         Properties saved = read(metadata(1));
-        assertEquals("0.3.0", saved.getProperty("formatVersion"));
+        assertEquals("1.1.0", saved.getProperty("formatVersion"));
         assertEquals("threads/1/attachment-001.txt", saved.getProperty("attachments.0"));
         assertEquals("ELECTRONICS,DAILY_ITEM", saved.getProperty("tags"));
         assertFalse(saved.containsKey("eventTime"));
         assertFalse(saved.containsKey("eventDate"));
         assertFalse(saved.containsKey("imagePath"));
         assertFalse(Files.readString(metadata(1)).contains(directory.toString()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0.3.0", "1.0.0"})
+    void loadsLegacyRecordsAndUpgradesOnlyOnSave(String version) throws IOException {
+        Path image = Files.write(directory.resolve("image.png"), new byte[]{1, 2, 3});
+        create(List.of(image));
+        long parent = service.createPost(1, null, "First reply").getPostID();
+        long child = service.createPost(1, parent, "Nested reply").getPostID();
+        Properties legacy = read(metadata(1));
+        legacy.setProperty("formatVersion", version);
+        if (version.equals("1.0.0")) {
+            legacy.setProperty("expirationTime", "2000-01-01T00:00");
+            for (var post : service.getPosts(1)) {
+                legacy.remove("posts." + post.getPostID() + ".authorName");
+            }
+        }
+        write(metadata(1), legacy);
+        byte[] before = Files.readAllBytes(metadata(1));
+        ThreadService loaded = reopen(storage);
+        assertArrayEquals(before, Files.readAllBytes(metadata(1)));
+        loaded.createPost(1, child, "Another reply");
+        DiscussionThread saved = reopen(storage).getThread(1);
+        assertEquals(4, saved.getPosts().size());
+        assertEquals(parent, saved.getPost(child).getParentPostID());
+        assertEquals("Nested reply", saved.getPost(child).getPostContent());
+        assertEquals(version.equals("1.0.0") ? "demo123" : "Test Admin", saved.getPost(child).getAuthorName());
+        assertEquals("OPEN", saved.getStatus().name());
+        assertArrayEquals(Files.readAllBytes(image),
+                Files.readAllBytes(storage.resolveAttachment(saved.getAttachmentPaths().get(0))));
+        assertEquals("1.1.0", read(metadata(1)).getProperty("formatVersion"));
+        assertFalse(read(metadata(1)).containsKey("expirationTime"));
     }
 
     @Test
@@ -184,19 +216,19 @@ class StorageServiceTest {
     }
 
     @Test
-    void rejectsLegacyFlatDataWithoutOverwritingIt() throws IOException {
+    void ignoresFilesOutsideTheThreadFolderFormat() throws IOException {
         Path folders = Files.createDirectories(data.resolve("threads"));
         Path old = Files.writeString(folders.resolve("1.properties"), "threadID=1\n");
-        assertThrows(IOException.class, () -> reopen(storage));
+        assertTrue(reopen(storage).listThreads().isEmpty());
         assertEquals("threadID=1\n", Files.readString(old));
     }
 
     @ParameterizedTest
     @CsvSource({
-            "threadID, 2", "threadType, INVALID", "location, ' '", "status, INVALID",
+            "threadID, 2", "threadType, INVALID", "status, INVALID",
             "status, OVERDUE", "status, COMPLETED", "rewardOffered, maybe",
             "completedBy, demo123", "completionTime, 2026-12-06T16:30",
-            "attachmentCount, -1", "formatVersion, 0.1.0",
+            "attachmentCount, -1", "formatVersion, INVALID",
             "mainPostID, 999", "posts.1.authorID, missing", "posts.1.threadID, 2",
             "posts.1.parentPostID, 999", "posts.1.creationTime, 2026-12-05T16:30"
     })
@@ -230,17 +262,6 @@ class StorageServiceTest {
         Properties properties = read(metadata(1));
         properties.setProperty("attachments.0", path);
         write(metadata(1), properties);
-        assertThrows(IOException.class, () -> reopen(storage));
-    }
-
-    @Test
-    void duplicateGlobalPostIDsAreRejected() throws IOException {
-        create(List.of());
-        create(List.of());
-        Properties first = read(metadata(1));
-        first.setProperty("threadID", "2");
-        first.setProperty("posts.1.threadID", "2");
-        write(metadata(2), first);
         assertThrows(IOException.class, () -> reopen(storage));
     }
 

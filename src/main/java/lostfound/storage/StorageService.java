@@ -18,13 +18,11 @@ import java.nio.file.StandardCopyOption;
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Stream;
 
 /**
  * Stores users and complete thread folders under one movable data root.
@@ -58,6 +56,7 @@ public class StorageService {
         return dataDirectory.resolve(path);
     }
 
+    /** Loads users in directory order; UserService sorts them when preparing a display list. */
     public List<User> loadUsers() throws IOException {
         List<User> users = new ArrayList<>();
         if (Files.notExists(userDirectory)) {
@@ -75,16 +74,12 @@ public class StorageService {
                     // Constructors validate loaded records just like newly entered data.
                     User user = new User(required(properties, "netID"),
                             required(properties, "username"), Boolean.parseBoolean(admin));
-                    if (!file.getFileName().toString().equals(user.getNetID() + ".properties")) {
-                        throw new IllegalArgumentException("Filename must match the NetID.");
-                    }
                     users.add(user);
                 } catch (IllegalArgumentException error) {
                     throw new IOException("Invalid saved user: " + file + ". " + error.getMessage(), error);
                 }
             }
         }
-        users.sort(Comparator.comparing(User::getNetID));
         return users;
     }
 
@@ -121,45 +116,27 @@ public class StorageService {
         }
     }
 
+    /** Loads threads in directory order; ThreadService handles display ordering. */
     public List<DiscussionThread> loadThreads() throws IOException {
         List<DiscussionThread> threads = new ArrayList<>();
         if (Files.notExists(threadDirectory)) {
             return threads;
         }
 
-        // These sets detect reused IDs across folders, including posts in different threads.
-        Set<Long> threadIDs = new HashSet<>();
-        Set<Long> postIDs = new HashSet<>();
-        // Only numeric thread folders are records; placeholders and deletion remnants are ignored.
+        // Only numeric thread folders are records; ignore placeholders and temporary files.
         try (DirectoryStream<Path> folders = Files.newDirectoryStream(threadDirectory)) {
             for (Path folder : folders) {
-                if (folder.getFileName().toString().endsWith(".properties")) {
-                    throw new IOException("Legacy thread data found. v0.3.0 requires fresh data: " + folder);
-                }
-                if (!folder.getFileName().toString().matches("[1-9][0-9]*")) {
+                if (!Files.isDirectory(folder) || !folder.getFileName().toString().matches("[1-9][0-9]*")) {
                     continue;
                 }
                 Path file = folder.resolve("thread.properties");
-                DiscussionThread thread = readThread(file);
-                if (!threadIDs.add(thread.getThreadID())) {
-                    throw new IOException("Duplicate thread ID in saved data: " + thread.getThreadID());
-                }
-                for (Post post : thread.getPosts()) {
-                    if (!postIDs.add(post.getPostID())) {
-                        throw new IOException("Duplicate post ID in saved data: " + post.getPostID());
-                    }
-                }
-                threads.add(thread);
+                threads.add(readThread(file));
             }
         }
-        threads.sort(Comparator.comparingLong(DiscussionThread::getThreadID));
         return threads;
     }
 
     public void saveThread(DiscussionThread thread) throws IOException {
-        if (thread == null) {
-            throw new IllegalArgumentException("Thread is required.");
-        }
         saveProperties(threadFile(thread.getThreadID()), toProperties(thread));
     }
 
@@ -171,7 +148,7 @@ public class StorageService {
         try {
             // Closing the writer completes the temporary file before replacement.
             try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                properties.store(writer, "Lost-and-found v0.3.0");
+                properties.store(writer, "Lost-and-found v1.1.0");
             }
             // Atomic replacement exposes either the old complete file or the new one.
             // If the filesystem cannot do this, IOException reaches the caller.
@@ -195,28 +172,25 @@ public class StorageService {
         }
     }
 
+    /** Thread folders contain metadata and attachments directly, with no nested folders. */
     private void removeFolder(Path folder) throws IOException {
-        try (Stream<Path> paths = Files.walk(folder)) {
-            // Delete children before parents because directories must be empty to delete.
-            List<Path> entries = paths.sorted(Comparator.reverseOrder()).toList();
-            for (Path entry : entries) {
-                Files.delete(entry);
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(folder)) {
+            for (Path file : files) {
+                Files.delete(file);
             }
         }
+        // A directory can be deleted only after its files have been removed.
+        Files.delete(folder);
     }
 
     private Path threadFile(long threadID) {
-        if (threadID <= 0) {
-            throw new IllegalArgumentException("Thread ID must be positive.");
-        }
         return threadDirectory.resolve(Long.toString(threadID)).resolve("thread.properties");
     }
 
     /** Converts objects to strings using the same keys that readThread expects. */
     private Properties toProperties(DiscussionThread thread) {
         Properties properties = new Properties();
-        // This is the file format version, independent of comment-only app releases.
-        properties.setProperty("formatVersion", "0.3.0");
+        properties.setProperty("formatVersion", "1.1.0");
         properties.setProperty("threadID", Long.toString(thread.getThreadID()));
         properties.setProperty("authorID", thread.getAuthorID());
         properties.setProperty("title", thread.getTitle());
@@ -264,11 +238,12 @@ public class StorageService {
     private DiscussionThread readThread(Path file) throws IOException {
         try {
             Properties properties = readProperties(file);
-            if (!required(properties, "formatVersion").equals("0.3.0")) {
-                throw new IllegalArgumentException("Unsupported thread format; use fresh v0.3.0 data.");
+            String version = required(properties, "formatVersion");
+            if (!Set.of("0.3.0", "1.0.0", "1.1.0").contains(version)) {
+                throw new IllegalArgumentException("Unsupported thread format: " + version);
             }
 
-            long threadID = positiveID(required(properties, "threadID"));
+            long threadID = Long.parseLong(required(properties, "threadID"));
             if (!file.getParent().getFileName().toString().equals(Long.toString(threadID))) {
                 throw new IllegalArgumentException("Folder name must match the thread ID.");
             }
@@ -297,23 +272,28 @@ public class StorageService {
                 tags.add(ItemTag.valueOf(name));
             }
             LocalDateTime creationTime = LocalDateTime.parse(required(properties, "creationTime"));
-            long mainPostID = positiveID(required(properties, "mainPostID"));
+            long mainPostID = Long.parseLong(required(properties, "mainPostID"));
             List<Post> posts = new ArrayList<>();
 
-            // Discover post groups from their keys; map/file iteration is not display order.
-            for (long groupID : savedPostIDs(properties)) {
-                String prefix = "posts." + groupID + ".";
-                long postID = positiveID(required(properties, prefix + "postID"));
-                if (postID != groupID) {
+            // Read each post directly from its posts.<ID>.postID key in one pass.
+            for (String key : properties.stringPropertyNames()) {
+                if (!key.startsWith("posts.") || !key.endsWith(".postID")) {
+                    continue;
+                }
+                // Remove just "postID", leaving the shared prefix such as "posts.12.".
+                String prefix = key.substring(0, key.length() - "postID".length());
+                long postID = Long.parseLong(required(properties, key));
+                if (!prefix.equals("posts." + postID + ".")) {
                     throw new IllegalArgumentException("Post ID must match its property prefix.");
                 }
-                long postThreadID = positiveID(required(properties, prefix + "threadID"));
+                long postThreadID = Long.parseLong(required(properties, prefix + "threadID"));
                 String postAuthorID = required(properties, prefix + "authorID");
                 String parentText = required(properties, prefix + "parentPostID");
-                Long parentID = parentText.isEmpty() ? null : positiveID(parentText);
+                Long parentID = parentText.isEmpty() ? null : Long.parseLong(parentText);
                 String content = required(properties, prefix + "postContent");
                 LocalDateTime postTime = LocalDateTime.parse(required(properties, prefix + "creationTime"));
-                posts.add(new Post(postID, postThreadID, postAuthorID, parentID, content, postTime, properties.getProperty(prefix + "authorName")));
+                posts.add(new Post(postID, postThreadID, postAuthorID, parentID, content, postTime,
+                        properties.getProperty(prefix + "authorName")));
             }
 
             // Legacy expirationTime properties are ignored; old records remain readable.
@@ -344,28 +324,6 @@ public class StorageService {
         return value.isEmpty() ? null : LocalDateTime.parse(value);
     }
 
-    /** Collects each post group once, although each group has several property keys. */
-    private Set<Long> savedPostIDs(Properties properties) {
-        Set<Long> ids = new HashSet<>();
-        for (String key : properties.stringPropertyNames()) {
-            if (!key.startsWith("posts.")) {
-                continue;
-            }
-            // split uses a regular expression: escape the dot to match a literal period.
-            // The limit keeps everything after the second dot in the field-name part.
-            String[] parts = key.split("\\.", 3);
-            if (parts.length != 3 || parts[2].isEmpty()) {
-                throw new IllegalArgumentException("Invalid post property: " + key);
-            }
-            long postID = positiveID(parts[1]);
-            if (!parts[1].equals(Long.toString(postID))) {
-                throw new IllegalArgumentException("Post prefixes must use plain decimal IDs.");
-            }
-            ids.add(postID);
-        }
-        return ids;
-    }
-
     // Empty values are valid for optional fields; only an absent key is rejected here.
     private String required(Properties properties, String key) {
         String value = properties.getProperty(key);
@@ -375,11 +333,4 @@ public class StorageService {
         return value;
     }
 
-    private long positiveID(String value) {
-        long id = Long.parseLong(value);
-        if (id <= 0) {
-            throw new IllegalArgumentException("Saved IDs must be positive.");
-        }
-        return id;
-    }
 }

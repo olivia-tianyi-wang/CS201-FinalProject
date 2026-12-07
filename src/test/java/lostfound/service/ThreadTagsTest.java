@@ -23,7 +23,7 @@ class ThreadTagsTest {
     @Test
     void combinesTypeWithAllSelectedTagsAndReturnsSortedCopies() throws IOException {
         StorageService storage = new StorageService(directory);
-        ThreadService service = new ThreadService(new UserService(storage).getUser("demo123"), storage);
+        ThreadService service = new ThreadService(new UserService(storage).signIn("demo123", "Test Admin"), storage);
         create(service, ThreadType.LOST, Set.of(ItemTag.ELECTRONICS));
         create(service, ThreadType.FOUND, Set.of(ItemTag.ELECTRONICS, ItemTag.DAILY_ITEM));
         create(service, ThreadType.LOST, Set.of(ItemTag.ELECTRONICS, ItemTag.DAILY_ITEM));
@@ -40,7 +40,7 @@ class ThreadTagsTest {
     @Test
     void requiresTagsAndTypeAndProtectsInputCollections() throws IOException {
         StorageService storage = new StorageService(directory);
-        ThreadService service = new ThreadService(new UserService(storage).getUser("demo123"), storage);
+        ThreadService service = new ThreadService(new UserService(storage).signIn("demo123", "Test Admin"), storage);
         assertThrows(IllegalArgumentException.class, () -> create(service, ThreadType.LOST, Set.of()));
         assertThrows(IllegalArgumentException.class, () -> create(service, ThreadType.LOST, null));
         assertThrows(IllegalArgumentException.class, () -> create(service, null, Set.of(ItemTag.DAILY_ITEM)));
