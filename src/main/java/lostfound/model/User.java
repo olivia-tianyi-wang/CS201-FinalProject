@@ -1,5 +1,7 @@
 package lostfound.model;
 
+import java.util.Locale;
+
 /** A persistent user identity. Display names need not be unique. */
 public final class User {
     // final fields and no setters keep an identity unchanged after construction.
@@ -8,22 +10,23 @@ public final class User {
     private final String username;
     private final boolean admin;
 
-    /** Creates a normal user by delegating to the full constructor. */
+    /** New users are admins; this release gives admins no additional permissions. */
     public User(String netID, String username) {
-        this(netID, username, false);
+        this(netID, username, true);
     }
 
     /** Validates the identity before any fields are assigned. */
     public User(String netID, String username, boolean admin) {
-        // NetIDs also name user files, so reject path separators and special names.
+        // NetIDs also name user files, so allow only letters, digits, underscores and hyphens.
         if (netID == null || !netID.matches("[A-Za-z0-9_-]+")) {
             throw new IllegalArgumentException("NetID must contain only letters, digits, underscores or hyphens.");
         }
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException("Username must not be blank.");
         }
-        this.netID = netID;
-        this.username = username;
+        // One lowercase form makes NetID lookup and filenames case-insensitive.
+        this.netID = netID.toLowerCase(Locale.ROOT);
+        this.username = username.strip();
         this.admin = admin;
     }
 

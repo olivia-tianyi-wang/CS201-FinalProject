@@ -6,7 +6,7 @@
 
     <groupId>lostfound</groupId>
     <artifactId>lost-and-found</artifactId>
-    <version>0.3.1</version>
+    <version>1.0.0</version>
     <name>Lost and Found</name>
 
     <properties>
@@ -15,6 +15,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <junit.version>5.13.4</junit.version>
+        <app.mainClass>lostfound.Main</app.mainClass>
     </properties>
 
     <dependencies>
@@ -60,12 +61,47 @@
                 <configuration>
                     <archive>
                         <manifest>
-                            <mainClass>lostfound.Main</mainClass>
+                            <mainClass>${app.mainClass}</mainClass>
                         </manifest>
                     </archive>
                 </configuration>
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- GitHub contains the backend only, so its default build needs no Swing sources. -->
+        <profile>
+            <id>backend</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <properties>
+                <app.mainClass>lostfound.demo.BackendDemo</app.mainClass>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <exclude>lostfound/Main.java</exclude>
+                                <exclude>lostfound/ui/**</exclude>
+                            </excludes>
+                            <testExcludes>
+                                <testExclude>lostfound/ui/**</testExclude>
+                            </testExcludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- Selecting this profile disables the default backend profile.
+             It requires the local frontend files, which are excluded from Git. -->
+        <profile>
+            <id>swing</id>
+        </profile>
+    </profiles>
 </project>
 

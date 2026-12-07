@@ -38,6 +38,7 @@ public final class DiscussionThread {
      * Copies incoming collections so callers cannot alter this snapshot later.
      *
      * @param mainPostID the original post, which must have no parent
+     * @param location may be empty for LOST threads; FOUND threads require a location
      * @param expirationTime null means the thread never expires
      * @param status the stored state, either OPEN or COMPLETED
      */
@@ -49,8 +50,9 @@ public final class DiscussionThread {
         if (tags == null || tags.isEmpty() || new HashSet<>(tags).contains(null)) {
             throw new IllegalArgumentException("Select at least one tag; tags must not contain null.");
         }
-        if (location == null || location.isBlank()) {
-            throw new IllegalArgumentException("Location must not be blank.");
+        // A lost item's location may be unknown; a found item needs a location.
+        if (location == null || (threadType == ThreadType.FOUND && location.isBlank())) {
+            throw new IllegalArgumentException("Location is required for FOUND threads.");
         }
         if (attachmentPaths == null) {
             throw new IllegalArgumentException("Attachment list is required; it may be empty.");
@@ -108,7 +110,7 @@ public final class DiscussionThread {
         this.authorID = authorID;
         this.title = title;
         this.threadType = threadType;
-        this.location = location;
+        this.location = location.strip();
         // ArrayList preserves attachment order; HashSet keeps tags unique.
         this.attachmentPaths = new ArrayList<>(attachmentPaths);
         this.expirationTime = expirationTime;

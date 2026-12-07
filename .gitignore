@@ -1,5 +1,18 @@
 # Maven compilation output and test reports.
 /target/
+*.class
+*.log
+/dependency-reduced-pom.xml
+/pom.xml.versionsBackup
+/pom.xml.releaseBackup
+/pom.xml.next
+/release.properties
+
+# Frontend stays local; its design documents may be committed.
+/src/main/java/lostfound/Main.java
+/src/main/java/lostfound/ui/
+/src/test/java/lostfound/ui/
+/src/main/resources/icons/
 
 # Personal runtime records; retain the directory placeholders.
 /data/**/*.properties
@@ -13,6 +26,13 @@
 /.classpath
 /.project
 /.settings/
+*.ipr
+*.iws
+
+# Operating-system metadata.
+.DS_Store
+Thumbs.db
+Desktop.ini
 
 # Word temporary files and initial test file
 ~$*

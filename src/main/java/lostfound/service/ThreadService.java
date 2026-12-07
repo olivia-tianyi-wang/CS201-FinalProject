@@ -279,11 +279,11 @@ public final class ThreadService {
     public DiscussionThread completeThread(long threadID, String completedBy, LocalDateTime completionTime)
             throws IOException {
         DiscussionThread thread = getEditableThread(threadID);
-        users.getUser(completedBy);
+        User completingUser = users.getUser(completedBy);
         if (completionTime == null || completionTime.isAfter(now())) {
             throw new IllegalArgumentException("Completion time is required and cannot be in the future.");
         }
-        return saveReplacement(thread.withCompletion(completedBy, completionTime));
+        return saveReplacement(thread.withCompletion(completingUser.getNetID(), completionTime));
     }
 
     // Enforce permissions in the service even when the UI disables the same buttons.
