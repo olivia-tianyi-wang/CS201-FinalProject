@@ -5,13 +5,27 @@ import lostfound.model.Post;
 import lostfound.service.ThreadService;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Shows a thread's replies and lets the user add a main-post or nested reply. */
 final class ReplyDialog extends JDialog {
     private final ThreadService service;
     private final long threadID;
-    private final JPanel history = new JPanel();
+    private final Map<Long, JLabel> avatars = new HashMap<>();
+    private final Map<Long, JPanel> replyRows = new HashMap<>();
+    private final Map<JPanel, JTextArea> replyTexts = new HashMap<>();
+    private final List<Post> displayedReplies = new ArrayList<>();
+    private final JPanel history = new JPanel() {
+        @Override protected void paintChildren(Graphics graphics) {
+            super.paintChildren(graphics);
+            drawConnections(graphics);
+        }
+    };
     private final JScrollPane historyScroll = new JScrollPane(history);
     private final JTextArea input = new JTextArea(4, 35);
     private final JLabel target = new JLabel();
@@ -32,8 +46,14 @@ final class ReplyDialog extends JDialog {
 
         // BoxLayout stacks reply panels vertically, allowing different natural heights.
         history.setLayout(new BoxLayout(history, BoxLayout.Y_AXIS));
+        history.setBackground(Color.WHITE);
         historyScroll.setBorder(BorderFactory.createEmptyBorder());
         historyScroll.getVerticalScrollBar().setUnitIncrement(20);
+        historyScroll.getViewport().addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) {
+                updateReplyWidths();
+            }
+        });
         add(historyScroll, BorderLayout.CENTER);
 
         JPanel bottom = new JPanel(new BorderLayout(0, 8));
@@ -87,36 +107,22 @@ final class ReplyDialog extends JDialog {
 
     private void refreshHistory() {
         history.removeAll();
+        avatars.clear();
+        replyRows.clear();
+        replyTexts.clear();
+        displayedReplies.clear();
         DiscussionThread thread = service.getThread(threadID);
         long mainID = thread.getMainPost().getPostID();
         List<Post> posts = service.getPosts(threadID);
-        // The service returns posts in ID order.
-        heading.setText("Replies (" + (posts.size() - 1) + ")");
+        // Group direct children in service order so siblings keep their original order.
+        Map<Long, List<Post>> children = new HashMap<>();
         for (Post post : posts) {
-            if (post.getPostID() == mainID || post.getParentPostID() != mainID) continue;
-            JPanel group = new JPanel(new BorderLayout());
-            group.setAlignmentX(Component.LEFT_ALIGNMENT);
-            group.add(replyPanel(post, thread, mainID, Color.WHITE), BorderLayout.NORTH);
-            JPanel nested = new JPanel();
-            nested.setLayout(new BoxLayout(nested, BoxLayout.Y_AXIS));
-            Color pale = new Color(0xF3F6FA);
-            nested.setBackground(pale);
-            nested.setBorder(BorderFactory.createEmptyBorder(0, 40, 0, 8));
-            // Walk ancestors to group every descendant in one panel, with no extra indentation.
-            for (Post child : posts) {
-                if (child.getPostID() == mainID || child.getParentPostID() == mainID) continue;
-                Post ancestor = child;
-                while (ancestor.getParentPostID() != mainID) {
-                    ancestor = thread.getPost(ancestor.getParentPostID());
-                }
-                if (ancestor.getPostID() == post.getPostID()) {
-                    nested.add(replyPanel(child, thread, mainID, pale));
-                }
+            if (post.getParentPostID() != null) {
+                children.computeIfAbsent(post.getParentPostID(), key -> new ArrayList<>()).add(post);
             }
-            group.add(nested, BorderLayout.CENTER);
-            group.setMaximumSize(new Dimension(Integer.MAX_VALUE, group.getPreferredSize().height));
-            history.add(group);
         }
+        heading.setText("Replies (" + (posts.size() - 1) + ")");
+        addReplies(children, mainID, 0, thread, mainID);
         if (posts.size() == 1) {
             JPanel empty = new JPanel(new GridBagLayout());
             JPanel words = new JPanel(new GridLayout(2, 1, 0, 12));
@@ -131,17 +137,64 @@ final class ReplyDialog extends JDialog {
             history.add(empty);
         }
         history.add(Box.createVerticalGlue());
+        updateReplyWidths();
         history.revalidate();
         history.repaint();
     }
 
-    /** One comment row; nesting changes only its background, never its reply target. */
-    private JPanel replyPanel(Post post, DiscussionThread thread, long mainID, Color background) {
+    private void addReplies(Map<Long, List<Post>> children, long parentID, int depth,
+                            DiscussionThread thread, long mainID) {
+        // Show each reply before its children, one level further right for each parent.
+        for (Post post : children.getOrDefault(parentID, List.of())) {
+            JPanel row = replyPanel(post, thread, mainID, depth);
+            row.setAlignmentX(Component.LEFT_ALIGNMENT);
+            history.add(row);
+            replyRows.put(post.getPostID(), row);
+            displayedReplies.add(post);
+            addReplies(children, post.getPostID(), depth + 1, thread, mainID);
+        }
+    }
+
+    /** Size each wrapped text using the current viewport width, then fit its row to it. */
+    private void updateReplyWidths() {
+        int width = historyScroll.getViewport().getWidth();
+        if (width <= 0) width = 620;
+        for (Map.Entry<JPanel, JTextArea> entry : replyTexts.entrySet()) {
+            JPanel row = entry.getKey();
+            JTextArea text = entry.getValue();
+            Insets padding = row.getInsets();
+            int textWidth = Math.max(140, width - padding.left - padding.right - 36 - 12);
+            text.setPreferredSize(null);
+            text.setSize(textWidth, Short.MAX_VALUE);
+            text.setPreferredSize(new Dimension(textWidth, text.getPreferredSize().height));
+            row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+        }
+        history.revalidate();
+        history.repaint();
+    }
+
+    private void drawConnections(Graphics graphics) {
+        Graphics2D drawing = (Graphics2D) graphics.create();
+        drawing.setColor(new Color(0xACBED0));
+        drawing.setStroke(new BasicStroke(1.5f));
+        for (Post post : displayedReplies) {
+            JLabel parent = avatars.get(post.getParentPostID());
+            JLabel child = avatars.get(post.getPostID());
+            if (parent == null || child == null) continue; // Root replies have no visible parent.
+            // Use actual avatar positions so lines stay aligned when text wraps or the window resizes.
+            Point start = SwingUtilities.convertPoint(parent, parent.getWidth() / 2, 36, history);
+            Point end = SwingUtilities.convertPoint(child, 0, 18, history);
+            drawing.drawLine(start.x, start.y, start.x, end.y);
+            drawing.drawLine(start.x, end.y, end.x - 4, end.y);
+        }
+        drawing.dispose();
+    }
+
+    /** One comment row; the post ID, not its position, determines its reply target. */
+    private JPanel replyPanel(Post post, DiscussionThread thread, long mainID, int depth) {
         JPanel panel = new JPanel(new BorderLayout(12, 6));
-        panel.setBackground(background);
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, UiStyle.BORDER),
-                BorderFactory.createEmptyBorder(14, 8, 14, 8)));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(14, 8 + depth * 48, 14, 8));
         JLabel avatar = new JLabel(new Icon() {
             public int getIconWidth() { return 36; }
             public int getIconHeight() { return 36; }
@@ -157,11 +210,12 @@ final class ReplyDialog extends JDialog {
             }
         });
         avatar.setVerticalAlignment(SwingConstants.TOP);
+        avatars.put(post.getPostID(), avatar);
         panel.add(avatar, BorderLayout.WEST);
         JPanel content = new JPanel(new BorderLayout(0, 6));
-        content.setBackground(background);
+        content.setBackground(Color.WHITE);
         JPanel names = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        names.setBackground(background);
+        names.setBackground(Color.WHITE);
         JLabel author = new JLabel(post.getAuthorName());
         author.putClientProperty("html.disable", true);
         author.setFont(author.getFont().deriveFont(Font.BOLD, 17f));
@@ -174,9 +228,12 @@ final class ReplyDialog extends JDialog {
             badge.setBackground(new Color(0xE5ECFA));
             names.add(badge);
         }
+        JLabel posted = UiStyle.postedTime(post.getCreationTime());
+        names.add(Box.createHorizontalStrut(12));
+        names.add(posted);
         content.add(names, BorderLayout.NORTH);
         JPanel body = new JPanel(new BorderLayout(0, 4));
-        body.setBackground(background);
+        body.setBackground(Color.WHITE);
         if (post.getParentPostID() != mainID) {
             JLabel reference = new JLabel("Replying to " + thread.getPost(post.getParentPostID()).getAuthorName());
             reference.putClientProperty("html.disable", true);
@@ -184,12 +241,13 @@ final class ReplyDialog extends JDialog {
             body.add(reference, BorderLayout.NORTH);
         }
         JTextArea text = textArea(post.getPostContent());
-        text.setBackground(background);
+        text.setBackground(Color.WHITE);
         text.setBorder(BorderFactory.createEmptyBorder());
+        replyTexts.put(panel, text);
         body.add(text, BorderLayout.CENTER);
         content.add(body, BorderLayout.CENTER);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        actions.setBackground(background);
+        actions.setBackground(Color.WHITE);
         JButton reply = new JButton("Reply");
         reply.setForeground(UiStyle.BLUE);
         reply.setBorderPainted(false);
@@ -223,13 +281,19 @@ final class ReplyDialog extends JDialog {
     private void postReply() {
         try {
             // No selected comment means a reply to the main post; otherwise keep its parent ID.
-            service.createPost(threadID, parentPostID, input.getText());
+            Post created = service.createPost(threadID, parentPostID, input.getText());
             input.setText("");
             resetTarget();
             refreshHistory();
-            // Wait until Swing has laid out the rebuilt history before scrolling to its end.
-            SwingUtilities.invokeLater(() -> historyScroll.getVerticalScrollBar().setValue(
-                    historyScroll.getVerticalScrollBar().getMaximum()));
+            // Wait for layout, then reveal the new reply wherever its parent appears in the tree.
+            SwingUtilities.invokeLater(() -> {
+                JPanel row = replyRows.get(created.getPostID());
+                if (row != null) {
+                    historyScroll.validate();
+                    int height = Math.min(row.getHeight(), historyScroll.getViewport().getHeight());
+                    history.scrollRectToVisible(new Rectangle(0, row.getY(), 1, height));
+                }
+            });
         } catch (Exception error) {
             JOptionPane.showMessageDialog(this, error.getMessage(), "Cannot post reply",
                     JOptionPane.ERROR_MESSAGE);

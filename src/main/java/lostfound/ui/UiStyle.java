@@ -3,11 +3,27 @@ package lostfound.ui;
 import javax.swing.*;
 import javax.swing.border.Border;
 import java.awt.*;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 /** A few shared defaults keep the standard Swing controls consistent. */
 public final class UiStyle {
     static final Color BLUE = new Color(0x012169);
     static final Color BORDER = new Color(0xE2E8F0);
+    private static final DateTimeFormatter POSTED_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    /** Uses the saved creation time everywhere a post is shown. */
+    static JLabel postedTime(LocalDateTime time) {
+        JLabel label = new JLabel("Posted: " + time.format(POSTED_TIME));
+        label.setFont(label.getFont().deriveFont(12f));
+        label.setForeground(new Color(0x64748B));
+        // Leave a little room for font rendering at different display scales.
+        Dimension size = label.getPreferredSize();
+        Dimension displaySize = new Dimension(size.width + 12, size.height);
+        label.setPreferredSize(displaySize);
+        label.setMaximumSize(displaySize);
+        return label;
+    }
 
     /** Sets shared Swing defaults before the application's controls are constructed. */
     public static void install() {

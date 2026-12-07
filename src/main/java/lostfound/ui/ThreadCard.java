@@ -32,6 +32,13 @@ final class ThreadCard extends JPanel {
         title.setFont(new Font("SansSerif", Font.BOLD, 19));
         title.setForeground(UiStyle.BLUE);
         text.add(title);
+        text.add(Box.createVerticalStrut(6));
+        JLabel author = label("By: " + thread.getMainPost().getAuthorName());
+        author.setForeground(new Color(0x64748B));
+        text.add(author);
+        JLabel posted = UiStyle.postedTime(thread.getCreationTime());
+        posted.setAlignmentX(Component.LEFT_ALIGNMENT);
+        text.add(posted);
         text.add(Box.createVerticalStrut(10));
         JLabel location = label("Location: " + thread.getLocation());
         location.setForeground(new Color(0x64748B));

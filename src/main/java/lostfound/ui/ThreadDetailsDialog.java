@@ -11,6 +11,12 @@ final class ThreadDetailsDialog extends JDialog {
     ThreadDetailsDialog(MainWindow owner, ThreadService service, long threadID) {
         super(owner, "Description", true);
         DiscussionThread thread = service.getThread(threadID);
+        JPanel authorInfo = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JLabel author = new JLabel("By: " + thread.getMainPost().getAuthorName() + "   ");
+        author.putClientProperty("html.disable", true);
+        authorInfo.add(author);
+        authorInfo.add(UiStyle.postedTime(thread.getCreationTime()));
+        add(authorInfo, BorderLayout.NORTH);
         // The creation form saves the description in the root post.
         JTextArea description = new JTextArea(thread.getMainPost().getPostContent(), 10, 36);
         description.setEditable(false);
