@@ -6,7 +6,7 @@
 
     <groupId>lostfound</groupId>
     <artifactId>lost-and-found</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <name>Lost and Found</name>
 
     <properties>

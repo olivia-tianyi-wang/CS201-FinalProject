@@ -18,16 +18,18 @@ public final class UserService {
 
     /** Loads saved identities; a fresh application has no users until someone logs in. */
     public UserService(StorageService storage) throws IOException {
-        if (storage == null) {
-            throw new IllegalArgumentException("Storage is required.");
-        }
         this.storage = storage;
         for (User user : storage.loadUsers()) {
-            users.put(user.getNetID().toLowerCase(Locale.ROOT), user);
+            users.put(user.getNetID(), user);
         }
     }
 
-    /** Registers a user; validation or a failed save leaves the map unchanged. */
+    /**
+     * Registers a new NetID with the default admin flag, which grants no extra actions.
+     *
+     * @throws IllegalArgumentException if the identity is invalid or the NetID already exists
+     * @throws IOException if saving fails; the registration is not added to the map
+     */
     public User createUser(String netID, String username) throws IOException {
         User user = new User(netID, username);
         if (users.containsKey(user.getNetID())) {
@@ -39,9 +41,16 @@ public final class UserService {
         return user;
     }
 
-    /** First sign-in registers a user. Returning users may change their display name. */
+    /**
+     * First sign-in registers a user; returning users may change their display name.
+     * The UI supplies filled text fields. User validates the name and allowed NetID characters.
+     *
+     * @return the registered identity, preserving an existing NetID and admin flag
+     * @throws IllegalArgumentException if the supplied identity is invalid
+     * @throws IOException if a new identity or changed display name cannot be saved
+     */
     public User signIn(String netID, String name) throws IOException {
-        User entered = new User(netID == null ? null : netID.strip(), name);
+        User entered = new User(netID.strip(), name);
         User saved = users.get(entered.getNetID());
         if (saved == null) {
             return createUser(entered.getNetID(), entered.getUsername());
@@ -55,9 +64,13 @@ public final class UserService {
         return updated;
     }
 
-    /** Looks up the same identity regardless of the supplied NetID's capitalization. */
+    /**
+     * Looks up the same identity regardless of the supplied NetID's capitalization.
+     *
+     * @throws IllegalArgumentException if no registered identity matches
+     */
     public User getUser(String netID) {
-        User user = users.get(netID == null ? null : netID.toLowerCase(Locale.ROOT));
+        User user = users.get(netID.toLowerCase(Locale.ROOT));
         if (user == null) {
             throw new IllegalArgumentException("Unknown user NetID: " + netID);
         }

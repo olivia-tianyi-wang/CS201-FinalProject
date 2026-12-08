@@ -1,7 +1,6 @@
 package lostfound.ui;
 
 import lostfound.enums.ItemTag;
-import lostfound.enums.ThreadStatus;
 import lostfound.enums.ThreadType;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
@@ -52,6 +51,38 @@ class SwingIntegrationTest {
     // Each test uses disposable records; it never opens the application's saved data.
     @TempDir
     Path directory;
+
+    @Test
+    void everyEnumTagIsSelectableAndDisplayedWithItsOwnLabel() throws Exception {
+        StorageService storage = new StorageService(directory);
+        ThreadService service = new ThreadService(new UserService(storage).signIn("student", "Student"), storage);
+        for (ItemTag tag : ItemTag.values()) {
+            service.createThread("Item", "Description", ThreadType.LOST,
+                    "Library", List.of(), Set.of(tag));
+        }
+        // Components can be checked on the EDT without opening a desktop window.
+        SwingUtilities.invokeAndWait(() -> {
+            for (boolean showLabel : new boolean[]{true, false}) {
+                TagPanel panel = new TagPanel(showLabel);
+                List<JCheckBox> boxes = controls(panel, JCheckBox.class);
+                assertEquals(ItemTag.values().length, boxes.size());
+                assertTrue(panel.selectedTags().isEmpty());
+                for (int i = 0; i < boxes.size(); i++) {
+                    ItemTag tag = ItemTag.values()[i];
+                    assertEquals(tag.getDisplayName(), boxes.get(i).getText());
+                    boxes.get(i).setSelected(true);
+                    assertEquals(Set.of(tag), panel.selectedTags());
+                    boxes.get(i).setSelected(false);
+                }
+            }
+            for (DiscussionThread thread : service.listThreads()) {
+                ItemTag tag = thread.getTags().iterator().next();
+                ThreadCard card = new ThreadCard(thread, service, () -> {}, () -> {});
+                assertTrue(controls(card, JLabel.class).stream()
+                        .anyMatch(label -> tag.getDisplayName().equals(label.getText())));
+            }
+        });
+    }
 
     @Test
     void creationPreviewDetailsAndCompletionUseTheNewBackend() throws Exception {
@@ -122,13 +153,14 @@ class SwingIntegrationTest {
                     render(details.getRootPane(), "details");
                     assertTrue(button(details, "Mark Completed").isEnabled());
                     button(details, "Mark Completed").doClick();
-                    assertEquals(ThreadStatus.COMPLETED, service.getStatus(1));
-                    assertEquals("demo123", service.getThread(1).getCompletedBy());
-                    render(details.getRootPane(), "completed");
+                    assertThrows(IllegalArgumentException.class, () -> service.getThread(1));
+                    assertFalse(Files.exists(directory.resolve("data/threads/1")));
+                    assertFalse(details.isDisplayable());
+                    assertEquals(1, controls(owner, ThreadCard.class).size());
                 } finally {
                     details.dispose();
                 }
-                new ReplyDialog(owner, service, 1).dispose();
+                new ReplyDialog(owner, service, 2).dispose();
                 ThreadDetailsDialog second = new ThreadDetailsDialog(owner, service, 2);
                 assertEquals("Please contact me if found.", controls(second, JTextArea.class).get(0).getText());
                 for (int answer : new int[]{JOptionPane.NO_OPTION, JOptionPane.YES_OPTION}) {
@@ -148,8 +180,7 @@ class SwingIntegrationTest {
                 owner.dispose();
             }
         });
-        assertEquals(ThreadStatus.COMPLETED,
-                new ThreadService(new UserService(storage).getUser("demo123"), storage).getStatus(1));
+        assertTrue(new ThreadService(new UserService(storage).getUser("demo123"), storage).listThreads().isEmpty());
     }
 
     @Test

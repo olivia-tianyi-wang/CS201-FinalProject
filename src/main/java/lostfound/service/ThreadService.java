@@ -2,14 +2,12 @@ package lostfound.service;
 
 import lostfound.enums.ThreadType;
 import lostfound.enums.ItemTag;
-import lostfound.enums.ThreadStatus;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
 import lostfound.model.User;
 import lostfound.storage.StorageService;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -17,16 +15,18 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Coordinates operations for a registered current user. Call from one application thread. */
+/**
+ * Coordinates operations for a registered current user on the Swing event thread.
+ * Models enforce user-input and reply rules. This service assumes app-generated saved data
+ * and publishes new snapshots only after storage succeeds.
+ */
 public final class ThreadService {
     private static final ZoneId BEIJING_ZONE = ZoneId.of("Asia/Shanghai");
     private final User currentUser;
-    private final UserService users;
     private final StorageService storage;
     private final Clock clock;
     // The map is the current in-memory view; StorageService owns the files.
@@ -48,13 +48,15 @@ public final class ThreadService {
         this(currentUser, users, storage, Clock.system(BEIJING_ZONE));
     }
 
-    /** Sharing UserService makes newly registered users available in the same session. */
+    /**
+     * Uses the shared registry to select the registered identity, then reloads saved threads.
+     * The UI supplies non-null dependencies; loaded authors and paths are trusted.
+     *
+     * @param clock supplies publication times; its zone is changed to Beijing time
+     * @throws IOException if saved data cannot be read
+     */
     public ThreadService(User currentUser, UserService users, StorageService storage, Clock clock)
             throws IOException {
-        if (currentUser == null || users == null || storage == null || clock == null) {
-            throw new IllegalArgumentException("Current user, user service, storage and clock are required.");
-        }
-        this.users = users;
         // Use the registered identity, including its saved privileges and display name.
         this.currentUser = users.getUser(currentUser.getNetID());
         this.storage = storage;
@@ -65,18 +67,13 @@ public final class ThreadService {
         long largestThreadID = 0;
         long largestPostID = 0;
         for (DiscussionThread thread : storage.loadThreads()) {
-            requireSavedUser(thread.getAuthorID());
-            if (thread.getCompletedBy() != null) {
-                requireSavedUser(thread.getCompletedBy());
-            }
             threadMap.put(thread.getThreadID(), thread);
             largestThreadID = Math.max(largestThreadID, thread.getThreadID());
             for (Post post : thread.getPosts()) {
-                requireSavedUser(post.getAuthorID());
                 largestPostID = Math.max(largestPostID, post.getPostID());
             }
         }
-        // Size is not a safe ID counter: deleting records creates gaps.
+        // Size is not a safe ID counter because deleting records creates gaps.
         nextThreadID = largestThreadID + 1;
         nextPostID = largestPostID + 1;
     }
@@ -88,21 +85,26 @@ public final class ThreadService {
         return createThread(title, mainPostText, threadType, location, attachments, tags, false);
     }
 
+    /**
+     * Creates the thread and its main post with a shared publication time.
+     * The main post stores the description and the author's name at publication.
+     *
+     * @param attachments selected source files, in display order; may be empty
+     * @param tags one or more categories selected in the creation form
+     * @param rewardOffered the fixed reward choice, valid only for LOST threads
+     * @return the saved thread snapshot
+     * @throws IllegalArgumentException if a model rejects the supplied fields
+     * @throws IOException if copying attachments or saving the record fails
+     */
     public DiscussionThread createThread(String title, String mainPostText,
                                          ThreadType threadType, String location,
                                          List<Path> attachments, Set<ItemTag> tags, boolean rewardOffered)
             throws IOException {
-        if (attachments == null) {
-            throw new IllegalArgumentException("Attachment list is required; it may be empty.");
-        }
         // Keep original source files separate from the relative paths saved in metadata.
         List<Path> sources = new ArrayList<>(attachments);
         List<String> paths = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++) {
             Path source = sources.get(i);
-            if (source == null || !Files.isRegularFile(source) || !Files.isReadable(source)) {
-                throw new IllegalArgumentException("Each attachment must be an existing readable file.");
-            }
             String name = source.getFileName().toString();
             int dot = name.lastIndexOf('.');
             String extension = dot > 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
@@ -119,7 +121,7 @@ public final class ThreadService {
         posts.add(mainPost);
         DiscussionThread thread = new DiscussionThread(nextThreadID, currentUser.getNetID(),
                 title, createdAt, nextPostID, posts, threadType, location, paths, tags,
-                rewardOffered, ThreadStatus.OPEN, null, null);
+                rewardOffered);
 
         storage.createThread(thread, sources);
         // Publish only after the complete thread has reached disk.
@@ -136,11 +138,8 @@ public final class ThreadService {
         return threads;
     }
 
-    /** Returns matching snapshots in thread ID order; null is not an All filter. */
+    /** Returns matching snapshots in thread ID order. */
     public List<DiscussionThread> listThreadsByType(ThreadType threadType) {
-        if (threadType == null) {
-            throw new IllegalArgumentException("Thread type is required.");
-        }
         List<DiscussionThread> threads = new ArrayList<>();
         for (DiscussionThread thread : threadMap.values()) {
             if (thread.getThreadType() == threadType) {
@@ -151,11 +150,14 @@ public final class ThreadService {
         return threads;
     }
 
-    /** Each call filters all threads. Null type and absent tags mean no restriction. */
+    /**
+     * Returns threads matching the type and every selected tag, in increasing ID order.
+     *
+     * @param threadType null means all thread types
+     * @param selectedTags null or an empty set means no tag restriction
+     * @return a separate list that callers may modify
+     */
     public List<DiscussionThread> searchThreads(ThreadType threadType, Set<ItemTag> selectedTags) {
-        if (selectedTags != null && new HashSet<>(selectedTags).contains(null)) {
-            throw new IllegalArgumentException("Selected tags must not contain null.");
-        }
         List<DiscussionThread> threads = new ArrayList<>();
         for (DiscussionThread thread : threadMap.values()) {
             boolean typeMatches = threadType == null || thread.getThreadType() == threadType;
@@ -170,10 +172,8 @@ public final class ThreadService {
         return threads;
     }
 
+    /** Returns an existing snapshot; a missing ID may come from an outdated UI reference. */
     public DiscussionThread getThread(long threadID) {
-        if (threadID <= 0) {
-            throw new IllegalArgumentException("Thread ID must be positive.");
-        }
         DiscussionThread thread = threadMap.get(threadID);
         if (thread == null) {
             throw new IllegalArgumentException("Thread does not exist: " + threadID);
@@ -185,14 +185,20 @@ public final class ThreadService {
         return getThread(threadID).getPosts();
     }
 
-    /** Validates the reply target, builds a replacement thread and saves before publishing. */
+    /**
+     * Adds a reply using the current user's identity and publication-name snapshot.
+     * Models check nonblank content and the same-thread parent relationship.
+     *
+     * @param parentPostID null targets the main post; otherwise targets an existing post
+     * @return the saved reply
+     * @throws IllegalArgumentException if the thread is missing or the reply is invalid
+     * @throws IOException if saving fails; the previous in-memory snapshot stays unchanged
+     */
     public Post createPost(long threadID, Long parentPostID, String postContent) throws IOException {
         DiscussionThread currentThread = getThread(threadID);
-        requireText(postContent, "Post content");
         // null in the form means "reply to the main post", not a second root post.
         long targetID = parentPostID == null
                 ? currentThread.getMainPost().getPostID() : parentPostID;
-        currentThread.getPost(targetID);
 
         Post post = new Post(nextPostID, threadID, currentUser.getNetID(),
                 targetID, postContent, now(), currentUser.getUsername());
@@ -204,6 +210,12 @@ public final class ThreadService {
         return post;
     }
 
+    /**
+     * Removes the whole thread, its posts and its copied attachments for any signed-in user.
+     *
+     * @throws IllegalArgumentException if the thread no longer exists
+     * @throws IOException if a file operation fails; the map entry is retained
+     */
     public void deleteThread(long threadID) throws IOException {
         getThread(threadID); // Check existence; deletion is available to every signed-in user.
         storage.deleteThread(threadID);
@@ -215,88 +227,23 @@ public final class ThreadService {
         return currentUser;
     }
 
-    public List<User> listUsers() {
-        return users.listUsers();
-    }
-
-    public User getUser(String netID) {
-        return users.getUser(netID);
-    }
-
-    /** Uses Beijing time to whole seconds, matching the date editor's precision. */
+    /** Uses Beijing time to whole seconds for publication timestamps. */
     public LocalDateTime now() {
         return LocalDateTime.now(clock).withNano(0);
-    }
-
-    public ThreadStatus getStatus(long threadID) {
-        return getThread(threadID).getStatus();
     }
 
     public Path resolveAttachment(String relativePath) {
         return storage.resolveAttachment(relativePath);
     }
 
-    public boolean isCreator(long threadID) {
-        return currentUser.getNetID().equalsIgnoreCase(getThread(threadID).getAuthorID());
-    }
-
-
-    public DiscussionThread updateRewardOffered(long threadID, boolean offered) throws IOException {
-        return saveReplacement(getEditableThread(threadID).withRewardOffered(offered));
-    }
-
-    /** Every signed-in user can complete an OPEN thread without changing its author. */
-    public DiscussionThread completeThread(long threadID, String completedBy, LocalDateTime completionTime)
-            throws IOException {
-        DiscussionThread thread = getOpenThread(threadID);
-        User completingUser = users.getUser(completedBy);
-        if (completionTime == null || completionTime.isAfter(now())) {
-            throw new IllegalArgumentException("Completion time is required and cannot be in the future.");
-        }
-        return saveReplacement(thread.withCompletion(completingUser.getNetID(), completionTime));
-    }
-
-    // Reward editing retains its existing creator restriction.
-    private DiscussionThread getEditableThread(long threadID) {
-        DiscussionThread thread = getOpenThread(threadID);
-        requireCreator(thread);
-        return thread;
-    }
-
-    private DiscussionThread getOpenThread(long threadID) {
-        DiscussionThread thread = getThread(threadID);
-        if (thread.getStatus() == ThreadStatus.COMPLETED) {
-            throw new IllegalStateException("A completed thread cannot be reopened or edited.");
-        }
-        return thread;
-    }
-
-    private void requireCreator(DiscussionThread thread) {
-        if (!currentUser.getNetID().equalsIgnoreCase(thread.getAuthorID())) {
-            throw new IllegalArgumentException("Only the thread creator can change this thread.");
-        }
-    }
-
-    /** Centralizes the save-first rule used by reward and completion edits. */
-    private DiscussionThread saveReplacement(DiscussionThread candidate) throws IOException {
-        storage.saveThread(candidate);
-        threadMap.put(candidate.getThreadID(), candidate);
-        return candidate;
-    }
-
-    // A missing author in loaded data is a storage problem, not a user input error.
-    private void requireSavedUser(String netID) throws IOException {
-        try {
-            users.getUser(netID);
-        } catch (IllegalArgumentException error) {
-            throw new IOException("Thread references an unknown user: " + netID, error);
-        }
-    }
-
-    private void requireText(String text, String fieldName) {
-        if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException(fieldName + " must not be blank.");
-        }
+    /**
+     * Uses the same permanent deletion as Delete; no completed state or credited user is saved.
+     *
+     * @throws IllegalArgumentException if the thread no longer exists
+     * @throws IOException if the thread's files cannot be removed
+     */
+    public void completeThread(long threadID) throws IOException {
+        deleteThread(threadID);
     }
 
 }

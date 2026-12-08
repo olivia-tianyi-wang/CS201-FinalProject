@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 
-/** Collects a new thread's fields; ThreadService validates and persists the result. */
+/** Collects a new thread's fields; models validate them and ThreadService saves the result. */
 final class CreateThreadDialog extends JDialog {
     private final MainWindow owner;
     private final ThreadService service;

@@ -73,8 +73,11 @@ final class ReplyDialog extends JDialog {
         input.setLayout(new BorderLayout());
         input.add(hint);
         input.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override
             public void insertUpdate(javax.swing.event.DocumentEvent e) { update(); }
+            @Override
             public void removeUpdate(javax.swing.event.DocumentEvent e) { update(); }
+            @Override
             public void changedUpdate(javax.swing.event.DocumentEvent e) { update(); }
             private void update() { hint.setVisible(input.getText().isEmpty()); }
         });

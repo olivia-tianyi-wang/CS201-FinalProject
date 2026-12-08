@@ -110,12 +110,10 @@ public final class MainWindow extends JFrame {
         refreshThreadList();
     }
 
-    /** Rebuilds cards from current snapshots after a save, filter change or timer tick. */
+    /** Rebuilds cards from current snapshots after a save or filter change. */
     void refreshThreadList() {
         cards.removeAll();
         List<DiscussionThread> matches = service.searchThreads(appliedType, appliedTags);
-        // Completed threads stay saved but are not shown in the home list.
-        matches.removeIf(thread -> thread.getStatus() != lostfound.enums.ThreadStatus.OPEN);
         for (DiscussionThread thread : matches) {
             // Pass actions to each card so the window remains responsible for dialogs.
             cards.add(new ThreadCard(thread, service, () -> showThread(thread.getThreadID()),

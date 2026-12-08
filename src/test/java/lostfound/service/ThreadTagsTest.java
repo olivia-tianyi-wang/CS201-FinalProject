@@ -6,6 +6,8 @@ import lostfound.model.DiscussionThread;
 import lostfound.storage.StorageService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -19,6 +21,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class ThreadTagsTest {
     @TempDir
     Path directory;
+
+    @ParameterizedTest
+    @EnumSource(ItemTag.class)
+    void everyEnumTagCanBeSavedReloadedAndFiltered(ItemTag tag) throws IOException {
+        StorageService storage = new StorageService(directory);
+        ThreadService service = new ThreadService(new UserService(storage).signIn("student", "Student"), storage);
+        DiscussionThread thread = create(service, ThreadType.LOST, Set.of(tag));
+        ThreadService reopened = new ThreadService(new UserService(storage).getUser("student"), storage);
+        assertEquals(Set.of(tag), reopened.getThread(thread.getThreadID()).getTags());
+        assertEquals(List.of(thread.getThreadID()), ids(reopened.searchThreads(null, Set.of(tag))));
+    }
 
     @Test
     void combinesTypeWithAllSelectedTagsAndReturnsSortedCopies() throws IOException {
@@ -44,11 +57,9 @@ class ThreadTagsTest {
         assertThrows(IllegalArgumentException.class, () -> create(service, ThreadType.LOST, Set.of()));
         assertThrows(IllegalArgumentException.class, () -> create(service, ThreadType.LOST, null));
         assertThrows(IllegalArgumentException.class, () -> create(service, null, Set.of(ItemTag.DAILY_ITEM)));
-        assertThrows(IllegalArgumentException.class, () -> service.listThreadsByType(null));
         Set<ItemTag> invalid = new HashSet<>();
         invalid.add(null);
         assertThrows(IllegalArgumentException.class, () -> create(service, ThreadType.LOST, invalid));
-        assertThrows(IllegalArgumentException.class, () -> service.searchThreads(null, invalid));
         Set<ItemTag> tags = new HashSet<>(Set.of(ItemTag.ELECTRONICS));
         DiscussionThread thread = create(service, ThreadType.LOST, tags);
         tags.clear();

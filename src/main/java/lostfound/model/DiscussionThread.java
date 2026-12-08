@@ -2,7 +2,6 @@ package lostfound.model;
 
 import lostfound.enums.ThreadType;
 import lostfound.enums.ItemTag;
-import lostfound.enums.ThreadStatus;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -22,9 +21,6 @@ public final class DiscussionThread {
     private final String location;
     private final List<String> attachmentPaths;
     private final boolean rewardOffered;
-    private final ThreadStatus status;
-    private final String completedBy;
-    private final LocalDateTime completionTime;
     private final Set<ItemTag> tags;
     private final LocalDateTime creationTime;
     // HashMap links an ID (key) to a Post (value), giving average O(1) lookup.
@@ -38,13 +34,11 @@ public final class DiscussionThread {
      *
      * @param mainPostID the original post, which must have no parent
      * @param location may be empty for LOST threads; FOUND threads require a location
-     * @param status the stored state, either OPEN or COMPLETED
      */
     public DiscussionThread(long threadID, String authorID, String title,
                             LocalDateTime creationTime, long mainPostID, List<Post> posts,
                             ThreadType threadType, String location, List<String> attachmentPaths,
-                            Set<ItemTag> tags, boolean rewardOffered,
-                            ThreadStatus status, String completedBy, LocalDateTime completionTime) {
+                            Set<ItemTag> tags, boolean rewardOffered) {
         if (tags == null || tags.isEmpty() || new HashSet<>(tags).contains(null)) {
             throw new IllegalArgumentException("Select at least one tag; tags must not contain null.");
         }
@@ -71,11 +65,10 @@ public final class DiscussionThread {
                 throw new IllegalArgumentException("Each attachment must use a unique relative path inside its thread folder.");
             }
         }
+
+        // Required identity and user input; rewards are available only for LOST threads.
         if (threadType == null) {
             throw new IllegalArgumentException("Thread type is required.");
-        }
-        if (threadID <= 0 || mainPostID <= 0) {
-            throw new IllegalArgumentException("Thread and main post IDs must be positive.");
         }
         if (authorID == null || authorID.isBlank()) {
             throw new IllegalArgumentException("Author ID must not be blank.");
@@ -83,22 +76,16 @@ public final class DiscussionThread {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("Thread title must not be blank.");
         }
-        if (creationTime == null || posts == null || posts.isEmpty()) {
-            throw new IllegalArgumentException("A thread needs a creation time and posts.");
-        }
         if (rewardOffered && threadType != ThreadType.LOST) {
             throw new IllegalArgumentException("Only LOST threads can offer a reward.");
         }
-        if (status == null) {
-            throw new IllegalArgumentException("Saved status must be OPEN or COMPLETED.");
+
+        // Data-integrity validation for constructor inputs and service-generated IDs.
+        if (creationTime == null || posts == null) {
+            throw new IllegalArgumentException("A thread needs a creation time and posts.");
         }
-        if (status == ThreadStatus.COMPLETED) {
-            if (completedBy == null || completedBy.isBlank() || completionTime == null
-                    || completionTime.isBefore(creationTime)) {
-                throw new IllegalArgumentException("A completed thread needs a completing user and a valid completion time.");
-            }
-        } else if (completedBy != null || completionTime != null) {
-            throw new IllegalArgumentException("An open thread cannot have completion details.");
+        if (threadID <= 0 || mainPostID <= 0) {
+            throw new IllegalArgumentException("Thread and main post IDs must be positive.");
         }
 
         this.threadID = threadID;
@@ -109,9 +96,6 @@ public final class DiscussionThread {
         // ArrayList preserves attachment order; HashSet keeps tags unique.
         this.attachmentPaths = new ArrayList<>(attachmentPaths);
         this.rewardOffered = rewardOffered;
-        this.status = status;
-        this.completedBy = completedBy;
-        this.completionTime = completionTime;
         this.tags = new HashSet<>(tags);
         this.creationTime = creationTime;
         this.postMap = new HashMap<>();
@@ -186,22 +170,9 @@ public final class DiscussionThread {
     }
 
 
+    /** The choice made at creation; adding replies preserves it and there is no reward editor. */
     public boolean isRewardOffered() {
         return rewardOffered;
-    }
-
-    /** Returns the saved OPEN or COMPLETED state. */
-    public ThreadStatus getStatus() {
-        return status;
-    }
-
-
-    public String getCompletedBy() {
-        return completedBy;
-    }
-
-    public LocalDateTime getCompletionTime() {
-        return completionTime;
     }
 
     public LocalDateTime getCreationTime() {
@@ -240,24 +211,6 @@ public final class DiscussionThread {
         posts.add(post);
         return new DiscussionThread(threadID, authorID, title, creationTime,
                 mainPost.getPostID(), posts, threadType, location, attachmentPaths, tags,
-                rewardOffered, status, completedBy, completionTime);
-    }
-
-
-    /** Reuses constructor validation, including the rule that only LOST offers rewards. */
-    public DiscussionThread withRewardOffered(boolean offered) {
-        return new DiscussionThread(threadID, authorID, title, creationTime,
-                mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
-                offered, status, completedBy, completionTime);
-    }
-
-    /** Creates the permanent COMPLETED state with the completing user's ID and time. */
-    public DiscussionThread withCompletion(String userID, LocalDateTime time) {
-        if (status == ThreadStatus.COMPLETED) {
-            throw new IllegalStateException("A completed thread cannot be completed again.");
-        }
-        return new DiscussionThread(threadID, authorID, title, creationTime,
-                mainPost.getPostID(), getPosts(), threadType, location, attachmentPaths, tags,
-                rewardOffered, ThreadStatus.COMPLETED, userID, time);
+                rewardOffered);
     }
 }

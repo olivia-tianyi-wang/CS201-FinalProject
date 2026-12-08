@@ -1,12 +1,11 @@
 package lostfound.ui;
 
-import lostfound.enums.ThreadStatus;
 import lostfound.model.DiscussionThread;
 import lostfound.service.ThreadService;
 import javax.swing.*;
 import java.awt.*;
 
-/** Shows the original description and actions available while a thread is OPEN. */
+/** Shows the original description and actions for an existing thread. */
 final class ThreadDetailsDialog extends JDialog {
     ThreadDetailsDialog(MainWindow owner, ThreadService service, long threadID) {
         super(owner, "Description", true);
@@ -24,39 +23,37 @@ final class ThreadDetailsDialog extends JDialog {
         description.setWrapStyleWord(true);
         description.setCaretPosition(0);
         add(new JScrollPane(description), BorderLayout.CENTER);
-        // Every signed-in user may complete or delete an OPEN thread.
-        if (thread.getStatus() == ThreadStatus.OPEN) {
-            JPanel actions = new JPanel(new GridLayout(1, 2, 12, 0));
-            JButton complete = new JButton("Mark Completed");
-            JButton delete = new JButton("Delete");
-            // Completion records the signed-in user and closes this dialog after saving.
-            complete.addActionListener(e -> {
-                try {
-                    service.completeThread(threadID, service.getCurrentUser().getNetID(), service.now());
-                    owner.refreshThreadList();
-                    dispose();
-                } catch (Exception error) {
-                    JOptionPane.showMessageDialog(this, error.getMessage(), "Cannot complete thread", JOptionPane.ERROR_MESSAGE);
-                }
-            });
-            delete.addActionListener(e -> {
-                // Choosing No leaves both the saved thread and this dialog unchanged.
-                if (JOptionPane.showConfirmDialog(this, "Delete this thread?", "Delete",
-                        JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
-                try {
-                    service.deleteThread(threadID);
-                    owner.refreshThreadList();
-                    dispose();
-                } catch (Exception error) {
-                    JOptionPane.showMessageDialog(this, error.getMessage(), "Cannot delete thread", JOptionPane.ERROR_MESSAGE);
-                }
-            });
-            UiStyle.button(complete, true);
-            UiStyle.button(delete, false);
-            actions.add(complete);
-            actions.add(delete);
-            add(actions, BorderLayout.SOUTH);
-        }
+        // Every signed-in user may complete or delete a thread.
+        JPanel actions = new JPanel(new GridLayout(1, 2, 12, 0));
+        JButton complete = new JButton("Mark Completed");
+        JButton delete = new JButton("Delete");
+        // Completion removes the thread's files before closing the dialog.
+        complete.addActionListener(e -> {
+            try {
+                service.completeThread(threadID);
+                owner.refreshThreadList();
+                dispose();
+            } catch (Exception error) {
+                JOptionPane.showMessageDialog(this, error.getMessage(), "Cannot complete thread", JOptionPane.ERROR_MESSAGE);
+            }
+        });
+        delete.addActionListener(e -> {
+            // Choosing No leaves both the saved thread and this dialog unchanged.
+            if (JOptionPane.showConfirmDialog(this, "Delete this thread?", "Delete",
+                    JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+            try {
+                service.deleteThread(threadID);
+                owner.refreshThreadList();
+                dispose();
+            } catch (Exception error) {
+                JOptionPane.showMessageDialog(this, error.getMessage(), "Cannot delete thread", JOptionPane.ERROR_MESSAGE);
+            }
+        });
+        UiStyle.button(complete, true);
+        UiStyle.button(delete, false);
+        actions.add(complete);
+        actions.add(delete);
+        add(actions, BorderLayout.SOUTH);
         UiStyle.window(getRootPane());
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         pack();

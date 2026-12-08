@@ -8,13 +8,9 @@ import lostfound.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -26,7 +22,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Checks file round trips, attachment copies and rejection of damaged saved records. */
+/** Checks app-generated records, attachment copies and normal storage failures. */
 class StorageServiceTest {
     // JUnit creates a temporary directory for each test and removes it afterward.
     @TempDir
@@ -87,9 +83,8 @@ class StorageServiceTest {
     void movingDataFolderPreservesUsersThreadsAndAttachments() throws IOException {
         Path original = directory.resolve("original.bin");
         Files.write(original, new byte[]{1, 2, 3, 4});
-        DiscussionThread thread = create(List.of(original));
-        service.updateRewardOffered(1, true);
-        service.completeThread(1, "demo123", service.now());
+        DiscussionThread thread = service.createThread("Lost item", "Description", ThreadType.LOST,
+                "Library", List.of(original), Set.of(ItemTag.DAILY_ITEM), true);
         Path moved = directory.resolve("moved data");
         Files.move(data, moved);
         Files.delete(original);
@@ -101,7 +96,6 @@ class StorageServiceTest {
                 Files.readAllBytes(movedStorage.resolveAttachment(restored.getAttachmentPaths().get(0))));
         assertEquals("Test Admin", restoredService.getCurrentUser().getUsername());
         assertTrue(restored.isRewardOffered());
-        assertNotNull(restored.getCompletionTime());
     }
 
     @Test
@@ -109,45 +103,15 @@ class StorageServiceTest {
         Path source = Files.writeString(directory.resolve("file.txt"), "Text");
         create(List.of(source));
         Properties saved = read(metadata(1));
-        assertEquals("1.1.0", saved.getProperty("formatVersion"));
         assertEquals("threads/1/attachment-001.txt", saved.getProperty("attachments.0"));
         assertEquals("ELECTRONICS,DAILY_ITEM", saved.getProperty("tags"));
         assertFalse(saved.containsKey("eventTime"));
         assertFalse(saved.containsKey("eventDate"));
         assertFalse(saved.containsKey("imagePath"));
+        assertFalse(saved.containsKey("status"));
+        assertFalse(saved.containsKey("completedBy"));
+        assertFalse(saved.containsKey("completionTime"));
         assertFalse(Files.readString(metadata(1)).contains(directory.toString()));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"0.3.0", "1.0.0"})
-    void loadsLegacyRecordsAndUpgradesOnlyOnSave(String version) throws IOException {
-        Path image = Files.write(directory.resolve("image.png"), new byte[]{1, 2, 3});
-        create(List.of(image));
-        long parent = service.createPost(1, null, "First reply").getPostID();
-        long child = service.createPost(1, parent, "Nested reply").getPostID();
-        Properties legacy = read(metadata(1));
-        legacy.setProperty("formatVersion", version);
-        if (version.equals("1.0.0")) {
-            legacy.setProperty("expirationTime", "2000-01-01T00:00");
-            for (var post : service.getPosts(1)) {
-                legacy.remove("posts." + post.getPostID() + ".authorName");
-            }
-        }
-        write(metadata(1), legacy);
-        byte[] before = Files.readAllBytes(metadata(1));
-        ThreadService loaded = reopen(storage);
-        assertArrayEquals(before, Files.readAllBytes(metadata(1)));
-        loaded.createPost(1, child, "Another reply");
-        DiscussionThread saved = reopen(storage).getThread(1);
-        assertEquals(4, saved.getPosts().size());
-        assertEquals(parent, saved.getPost(child).getParentPostID());
-        assertEquals("Nested reply", saved.getPost(child).getPostContent());
-        assertEquals(version.equals("1.0.0") ? "demo123" : "Test Admin", saved.getPost(child).getAuthorName());
-        assertEquals("OPEN", saved.getStatus().name());
-        assertArrayEquals(Files.readAllBytes(image),
-                Files.readAllBytes(storage.resolveAttachment(saved.getAttachmentPaths().get(0))));
-        assertEquals("1.1.0", read(metadata(1)).getProperty("formatVersion"));
-        assertFalse(read(metadata(1)).containsKey("expirationTime"));
     }
 
     @Test
@@ -155,16 +119,6 @@ class StorageServiceTest {
         Path source = Files.writeString(directory.resolve("notes.pdf"), "Document bytes");
         DiscussionThread thread = create(List.of(source));
         assertEquals("threads/1/attachment-001.pdf", thread.getAttachmentPaths().get(0));
-    }
-
-    @Test
-    void missingFilesDirectoriesAndNullAttachmentListsAreRejectedBeforeCreation() throws IOException {
-        Path folder = Files.createDirectory(directory.resolve("folder"));
-        assertThrows(IllegalArgumentException.class, () -> create(List.of(directory.resolve("missing.png"))));
-        assertThrows(IllegalArgumentException.class, () -> create(List.of(folder)));
-        assertThrows(IllegalArgumentException.class, () -> create(null));
-        assertTrue(service.listThreads().isEmpty());
-        assertEquals(1, create(List.of()).getThreadID());
     }
 
     @Test
@@ -207,72 +161,11 @@ class StorageServiceTest {
     }
 
     @Test
-    void ignoresPlaceholdersAndDeletionRemnants() throws IOException {
+    void ignoresPlaceholderFiles() throws IOException {
         Path folders = Files.createDirectories(data.resolve("threads"));
         Files.writeString(folders.resolve(".gitkeep"), "");
         Files.writeString(folders.resolve("partial.tmp"), "unfinished");
-        Files.createDirectory(folders.resolve(".deleted-1-remnant"));
         assertTrue(reopen(storage).listThreads().isEmpty());
-    }
-
-    @Test
-    void ignoresFilesOutsideTheThreadFolderFormat() throws IOException {
-        Path folders = Files.createDirectories(data.resolve("threads"));
-        Path old = Files.writeString(folders.resolve("1.properties"), "threadID=1\n");
-        assertTrue(reopen(storage).listThreads().isEmpty());
-        assertEquals("threadID=1\n", Files.readString(old));
-    }
-
-    @ParameterizedTest
-    @CsvSource({
-            "threadID, 2", "threadType, INVALID", "status, INVALID",
-            "status, OVERDUE", "status, COMPLETED", "rewardOffered, maybe",
-            "completedBy, demo123", "completionTime, 2026-12-06T16:30",
-            "attachmentCount, -1", "formatVersion, INVALID",
-            "mainPostID, 999", "posts.1.authorID, missing", "posts.1.threadID, 2",
-            "posts.1.parentPostID, 999", "posts.1.creationTime, 2026-12-05T16:30"
-    })
-    void rejectsCorruptedRecordsWithoutRewriting(String key, String value) throws IOException {
-        create(List.of());
-        Properties properties = read(metadata(1));
-        properties.setProperty(key, value);
-        write(metadata(1), properties);
-        byte[] before = Files.readAllBytes(metadata(1));
-        assertThrows(IOException.class, () -> reopen(storage));
-        assertArrayEquals(before, Files.readAllBytes(metadata(1)));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"formatVersion", "threadID", "authorID", "title", "location", "tags",
-            "rewardOffered", "status", "completedBy", "completionTime", "attachmentCount"})
-    void missingFieldsAreRejectedWithoutInventingValues(String key) throws IOException {
-        create(List.of());
-        Properties properties = read(metadata(1));
-        properties.remove(key);
-        write(metadata(1), properties);
-        assertThrows(IOException.class, () -> reopen(storage));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"../file.txt", "/tmp/file.txt", "threads/2/file.txt",
-            "threads/1/../file.txt", "threads\\1\\file.txt", "threads/1/nested/file.txt"})
-    void attachmentReferencesCannotEscapeTheirOwnThreadFolder(String path) throws IOException {
-        Path source = Files.writeString(directory.resolve("source.txt"), "Original");
-        create(List.of(source));
-        Properties properties = read(metadata(1));
-        properties.setProperty("attachments.0", path);
-        write(metadata(1), properties);
-        assertThrows(IOException.class, () -> reopen(storage));
-    }
-
-    @Test
-    void missingCopiedAttachmentDoesNotBlockTextOrReplies() throws IOException {
-        Path source = Files.writeString(directory.resolve("source.txt"), "Original");
-        DiscussionThread thread = create(List.of(source));
-        Files.delete(storage.resolveAttachment(thread.getAttachmentPaths().get(0)));
-        ThreadService restored = reopen(storage);
-        restored.createPost(1, null, "Reply still works");
-        assertEquals(2, reopen(storage).getPosts(1).size());
     }
 
     private Properties read(Path file) throws IOException {
@@ -283,9 +176,4 @@ class StorageServiceTest {
         return properties;
     }
 
-    private void write(Path file, Properties properties) throws IOException {
-        try (Writer writer = Files.newBufferedWriter(file)) {
-            properties.store(writer, "Test data");
-        }
-    }
 }

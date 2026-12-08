@@ -8,14 +8,9 @@ import java.awt.FlowLayout;
 
 /** Shared tag checkboxes used by both the search filters and the creation form. */
 final class TagPanel extends JPanel {
-    // These parallel arrays must stay in the same order: each box selects tags[i].
-    private final JCheckBox[] boxes = {
-        new JCheckBox("Electronics"), new JCheckBox("Student ID Card"),
-        new JCheckBox("Daily Item")
-    };
-    private final ItemTag[] tags = {
-        ItemTag.ELECTRONICS, ItemTag.STUDENT_ID_CARD, ItemTag.DAILY_ITEM
-    };
+    // values() includes every enum constant in declaration order, including new options.
+    private final ItemTag[] tags = ItemTag.values();
+    private final JCheckBox[] boxes = new JCheckBox[tags.length];
 
     TagPanel() {
         this(true);
@@ -24,7 +19,11 @@ final class TagPanel extends JPanel {
     TagPanel(boolean showLabel) {
         super(new FlowLayout(FlowLayout.LEFT));
         if (showLabel) add(new JLabel("Tags"));
-        for (JCheckBox box : boxes) add(box);
+        for (int i = 0; i < tags.length; i++) {
+            // Each checkbox uses the enum's display label and selects the same array index.
+            boxes[i] = new JCheckBox(tags[i].getDisplayName());
+            add(boxes[i]);
+        }
     }
 
     /** Returns a new set; no checked boxes produces an empty set. */

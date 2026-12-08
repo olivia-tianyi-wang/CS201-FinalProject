@@ -3,10 +3,11 @@ package lostfound.ui;
 import javax.swing.*;
 import java.awt.*;
 
-/** Collects a demo NetID and display name; it does not authenticate or store a password. */
+/** Collects a NetID and display name for UserService.signIn; no password is stored. */
 public final class LoginDialog {
     private LoginDialog() { }
 
+    /** Returns filled NetID/name fields, or null when the user cancels or closes the dialog. */
     public static String[] showLogin() {
         JDialog dialog = new JDialog((Frame) null, "DKU | Lost & Found", true);
         String[] identity = new String[2];
@@ -85,8 +86,11 @@ public final class LoginDialog {
         input.setLayout(new BorderLayout());
         input.add(hint);
         input.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override
             public void insertUpdate(javax.swing.event.DocumentEvent e) { update(); }
+            @Override
             public void removeUpdate(javax.swing.event.DocumentEvent e) { update(); }
+            @Override
             public void changedUpdate(javax.swing.event.DocumentEvent e) { update(); }
             private void update() { hint.setVisible(input.getText().isEmpty()); }
         });

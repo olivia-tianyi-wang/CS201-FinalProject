@@ -1,7 +1,6 @@
 package lostfound.service;
 
 import lostfound.enums.ItemTag;
-import lostfound.enums.ThreadStatus;
 import lostfound.enums.ThreadType;
 import lostfound.model.DiscussionThread;
 import lostfound.model.Post;
@@ -21,7 +20,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
@@ -63,10 +61,9 @@ class ThreadServiceTest {
     }
 
     @Test
-    void createsOpenThreadFolderWithoutAttachments() throws IOException {
+    void createsThreadFolderWithoutAttachments() throws IOException {
         DiscussionThread thread = create();
         assertEquals(createdAt, thread.getCreationTime());
-        assertEquals(ThreadStatus.OPEN, service.getStatus(thread.getThreadID()));
         assertFalse(thread.isRewardOffered());
         assertEquals("threads/1", thread.getDirectory());
         assertTrue(Files.exists(directory.resolve("threads/1/thread.properties")));
@@ -76,89 +73,62 @@ class ThreadServiceTest {
 
 
     @Test
-    void neverExpiresSurvivesReloadAndLateClocks() throws IOException {
-        DiscussionThread thread = service.createThread("Title", "Text", ThreadType.LOST,
-                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM), false);
-        DiscussionThread restored = reopen(creator).getThread(thread.getThreadID());
-        assertEquals(ThreadStatus.OPEN, restored.getStatus());
-    }
-
-    @Test
     void sharedUserServiceMakesNewUsersAvailableDuringTheSession() throws IOException {
         UserService users = new UserService(storage);
         ThreadService tested = new ThreadService(creator, users, storage, clock);
         DiscussionThread thread = tested.createThread("Title", "Text", ThreadType.LOST,
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
-        users.createUser("newHelper", "Helper");
-        tested.completeThread(thread.getThreadID(), "newHelper", createdAt);
-        assertEquals("newhelper", tested.getThread(thread.getThreadID()).getCompletedBy());
-        assertEquals("Helper", tested.getUser("newHelper").getUsername());
+        User helper = users.createUser("newHelper", "Helper");
+        ThreadService helperSession = new ThreadService(helper, users, storage, clock);
+        Post reply = helperSession.createPost(thread.getThreadID(), null, "I found it.");
+        assertEquals("newhelper", reply.getAuthorID());
+        assertEquals("Helper", reply.getAuthorName());
     }
 
 
     @ParameterizedTest
     @EnumSource(ThreadType.class)
-    void creatorRecordsCompletingUserAndTimeAndCompletionIsPermanent(ThreadType type) throws IOException {
+    void completionDeletesThreadPostsAndCopiedAttachmentsImmediately(ThreadType type) throws IOException {
+        Path source = Files.writeString(directory.resolve("note.txt"), "Original attachment");
         DiscussionThread thread = service.createThread("Title", "Text", type, "Library",
-                List.of(), Set.of(ItemTag.DAILY_ITEM));
-        ThreadService later = new ThreadService(creator, storage,
-                Clock.fixed(Instant.parse("2026-12-07T08:30:00Z"), ZoneOffset.UTC));
-        LocalDateTime completion = createdAt.plusHours(2);
-        DiscussionThread completed = later.completeThread(thread.getThreadID(), other.getNetID(), completion);
-        assertEquals(ThreadStatus.COMPLETED, completed.getStatus());
-        assertEquals(other.getNetID(), completed.getCompletedBy());
-        assertEquals(completion, completed.getCompletionTime());
-        assertEquals(ThreadStatus.OPEN, thread.getStatus());
-        ThreadService restored = reopen(creator);
-        assertEquals(completion, restored.getThread(1).getCompletionTime());
-        assertThrows(IllegalStateException.class, () -> restored.updateRewardOffered(1, true));
-        assertThrows(IllegalStateException.class, () -> restored.completeThread(1, creator.getNetID(), createdAt));
-        restored.createPost(1, null, "Thank you");
-        assertEquals(ThreadStatus.COMPLETED, reopen(creator).getStatus(1));
-    }
-
-    @Test
-    void creatorMayCreditThemselvesAndCompleteAnOverdueThread() throws IOException {
-        DiscussionThread thread = create();
-        ThreadService later = new ThreadService(creator, storage,
-                Clock.fixed(Instant.parse("2027-02-06T08:30:00Z"), ZoneOffset.UTC));
-        later.completeThread(thread.getThreadID(), creator.getNetID(), later.now());
-        assertEquals(creator.getNetID(), reopen(creator).getThread(1).getCompletedBy());
-    }
-
-    @Test
-    void rewardEditingRetainsCreatorPermissions() throws IOException {
-        create();
-        for (User user : List.of(other, admin)) {
-            ThreadService outsider = reopen(user);
-            assertFalse(outsider.isCreator(1));
-            assertThrows(IllegalArgumentException.class, () -> outsider.updateRewardOffered(1, true));
+                List.of(source), Set.of(ItemTag.DAILY_ITEM));
+        long reply = service.createPost(thread.getThreadID(), null, "First reply").getPostID();
+        service.createPost(thread.getThreadID(), reply, "Nested reply");
+        service.completeThread(thread.getThreadID());
+        assertTrue(service.listThreads().isEmpty());
+        assertTrue(service.searchThreads(null, Set.of()).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> service.getPosts(thread.getThreadID()));
+        assertThrows(IllegalArgumentException.class, () -> service.createPost(thread.getThreadID(), null, "Text"));
+        assertThrows(IllegalArgumentException.class, () -> service.completeThread(thread.getThreadID()));
+        assertFalse(Files.exists(directory.resolve(thread.getDirectory())));
+        try (var folders = Files.list(directory.resolve("threads"))) {
+            assertEquals(0, folders.count());
         }
-        assertEquals(ThreadStatus.OPEN, reopen(creator).getStatus(1));
+        assertEquals("Original attachment", Files.readString(source));
+        assertTrue(reopen(creator).listThreads().isEmpty());
     }
 
-    @Test
-    void rejectsUnknownCompletersAndInvalidCompletionTimes() throws IOException {
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 999})
+    void completionRejectsMissingThreadIDs(long threadID) throws IOException {
         create();
-        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, "unknown", createdAt));
-        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, other.getNetID(), null));
-        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, other.getNetID(), createdAt.minusSeconds(1)));
-        assertThrows(IllegalArgumentException.class, () -> service.completeThread(1, other.getNetID(), createdAt.plusSeconds(1)));
-        assertEquals(ThreadStatus.OPEN, reopen(creator).getStatus(1));
+        assertThrows(IllegalArgumentException.class, () -> service.completeThread(threadID));
+        assertEquals(1, reopen(creator).listThreads().size());
     }
 
 
     @Test
-    void rewardIsOptionalEditableAndOnlyForLostThreads() throws IOException {
+    void rewardIsChosenAtCreationAndOnlyForLostThreads() throws IOException {
         DiscussionThread lost = create();
         assertFalse(lost.isRewardOffered());
-        service.updateRewardOffered(1, true);
-        service.createPost(1, null, "Reply preserves reward");
-        assertTrue(reopen(creator).getThread(1).isRewardOffered());
-        service.updateRewardOffered(1, false);
+        DiscussionThread rewarded = service.createThread("Lost", "Text", ThreadType.LOST,
+                "Library", List.of(), Set.of(ItemTag.DAILY_ITEM), true);
+        service.createPost(rewarded.getThreadID(), null, "Reply preserves reward");
+        assertTrue(reopen(creator).getThread(rewarded.getThreadID()).isRewardOffered());
+        assertFalse(reopen(creator).getThread(lost.getThreadID()).isRewardOffered());
         DiscussionThread found = service.createThread("Found", "Text", ThreadType.FOUND,
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
-        assertThrows(IllegalArgumentException.class, () -> service.updateRewardOffered(found.getThreadID(), true));
+        assertFalse(found.isRewardOffered());
         assertThrows(IllegalArgumentException.class, () -> service.createThread("Found", "Text", ThreadType.FOUND,
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM), true));
     }
@@ -252,25 +222,12 @@ class ThreadServiceTest {
         byte[] before = Files.readAllBytes(directory.resolve("threads/1/thread.properties"));
         failing.failSave = true;
         assertThrows(IOException.class, () -> tested.createPost(1, null, "Reply"));
-        assertThrows(IOException.class, () -> tested.updateRewardOffered(1, true));
-        assertThrows(IOException.class, () -> tested.completeThread(1, other.getNetID(), createdAt));
         assertSame(original, tested.getThread(1));
         assertArrayEquals(before, Files.readAllBytes(directory.resolve("threads/1/thread.properties")));
         failing.failDelete = true;
+        assertThrows(IOException.class, () -> tested.completeThread(1));
         assertThrows(IOException.class, () -> tested.deleteThread(1));
         assertSame(original, tested.getThread(1));
-        assertEquals(1, reopen(creator).listThreads().size());
-    }
-
-    @Test
-    void legacyExpirationIsIgnoredAndCompletionSurvivesRestart() throws IOException {
-        create();
-        Path file = directory.resolve("threads/1/thread.properties");
-        Files.writeString(file, "\nexpirationTime=2000-01-01T00:00:00\n", java.nio.file.StandardOpenOption.APPEND);
-        ThreadService restored = reopen(creator);
-        assertEquals(ThreadStatus.OPEN, restored.getStatus(1));
-        restored.completeThread(1, creator.getNetID(), restored.now());
-        assertEquals(ThreadStatus.COMPLETED, reopen(creator).getStatus(1));
         assertEquals(1, reopen(creator).listThreads().size());
     }
 
@@ -286,7 +243,7 @@ class ThreadServiceTest {
         User amy = nextUsers.signIn("amy02", "Amy");
         ThreadService amySession = new ThreadService(amy, nextUsers, storage, clock);
         Post reply = amySession.createPost(thread.getThreadID(), comment.getPostID(), "Which floor?");
-        assertFalse(amySession.isCreator(thread.getThreadID()));
+        assertEquals(bob.getNetID(), amySession.getThread(thread.getThreadID()).getAuthorID());
         // Renaming an identity must not rewrite previously published names.
         nextUsers.signIn("bob01", "Robert");
         nextUsers.signIn("anotherBob", "Bob");
@@ -303,7 +260,7 @@ class ThreadServiceTest {
 
     @ParameterizedTest
     @EnumSource(ThreadType.class)
-    void amyCanCompleteAndDeleteBobsThreadsWithoutChangingAuthorship(ThreadType type) throws IOException {
+    void amyCanCompleteAndDeleteBobsThreads(ThreadType type) throws IOException {
         UserService users = new UserService(storage);
         User bob = users.signIn("bob", "Bob");
         ThreadService bobSession = new ThreadService(bob, users, storage, clock);
@@ -313,14 +270,14 @@ class ThreadServiceTest {
                 "Library", List.of(), Set.of(ItemTag.DAILY_ITEM));
         User amy = users.signIn("amy", "Amy");
         ThreadService amySession = new ThreadService(amy, users, storage, clock);
-        amySession.completeThread(first.getThreadID(), amy.getNetID(), amySession.now());
+        amySession.completeThread(first.getThreadID());
         amySession.deleteThread(second.getThreadID());
         ThreadService restarted = new ThreadService(amy, storage, clock);
-        assertEquals(ThreadStatus.COMPLETED, restarted.getStatus(first.getThreadID()));
-        assertEquals("bob", restarted.getThread(first.getThreadID()).getAuthorID());
-        assertEquals("amy", restarted.getThread(first.getThreadID()).getCompletedBy());
+        assertThrows(IllegalArgumentException.class, () -> restarted.getThread(first.getThreadID()));
         assertThrows(IllegalArgumentException.class, () -> restarted.getThread(second.getThreadID()));
-        assertThrows(IllegalStateException.class, () -> restarted.completeThread(first.getThreadID(), "amy", restarted.now()));
+        assertTrue(restarted.listThreads().isEmpty());
+        assertFalse(Files.exists(directory.resolve(first.getDirectory())));
+        assertFalse(Files.exists(directory.resolve(second.getDirectory())));
     }
 
     private static final class FailingStorage extends StorageService {

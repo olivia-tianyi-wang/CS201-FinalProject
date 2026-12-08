@@ -6,7 +6,7 @@ import lostfound.storage.StorageService;
 import javax.swing.*;
 import java.nio.file.Path;
 
-/** Starts the Swing app with a demo identity. */
+/** Starts the local Swing app and returns to sign-in when the current user logs out. */
 public final class Main {
     // This class only starts the app; no Main objects need to be created.
     private Main() { }
@@ -28,7 +28,7 @@ public final class Main {
         try {
             StorageService storage = new StorageService(Path.of("data"));
             UserService users = new UserService(storage);
-            // Pass the signed-in user to all posting and permission operations.
+            // Each sign-in creates services for that user and reloads the same saved data.
             ThreadService service = new ThreadService(users.signIn(identity[0], identity[1]), users, storage);
             new lostfound.ui.MainWindow(service).setVisible(true);
         } catch (Exception error) {

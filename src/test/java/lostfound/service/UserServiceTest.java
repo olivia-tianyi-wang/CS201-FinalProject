@@ -81,16 +81,6 @@ class UserServiceTest {
     }
 
     @Test
-    void invalidPrivilegeDataIsRejectedWithoutBeingOverwritten() throws IOException {
-        Path users = Files.createDirectories(directory.resolve("users"));
-        Path file = users.resolve("student.properties");
-        Files.writeString(file, "netID=student\nusername=Name\nisAdmin=maybe\n");
-        byte[] before = Files.readAllBytes(file);
-        assertThrows(IOException.class, () -> new UserService(new StorageService(directory)));
-        assertArrayEquals(before, Files.readAllBytes(file));
-    }
-
-    @Test
     void failedUserSaveDoesNotPublishTheUser() throws IOException {
         // Override one operation to simulate a disk failure without depending on real failures.
         StorageService storage = new StorageService(directory) {
@@ -133,11 +123,9 @@ class UserServiceTest {
     }
 
     @Test
-    void firstLoginRejectsBlankNameAndNullInputsWithoutSaving() throws IOException {
+    void firstLoginRejectsBlankNameWithoutSaving() throws IOException {
         UserService users = new UserService(new StorageService(directory));
         assertThrows(IllegalArgumentException.class, () -> users.signIn("student1", " "));
-        assertThrows(IllegalArgumentException.class, () -> users.signIn("student1", null));
-        assertThrows(IllegalArgumentException.class, () -> users.signIn(null, "Alice"));
         assertTrue(users.listUsers().isEmpty());
     }
 }

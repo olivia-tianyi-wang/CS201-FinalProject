@@ -44,7 +44,8 @@ final class ThreadCard extends JPanel {
         location.setForeground(new Color(0x64748B));
         text.add(location);
         text.add(Box.createVerticalStrut(6));
-        JLabel state = label("Status: " + thread.getStatus());
+        // Only existing threads have cards; completion deletes them rather than changing a status.
+        JLabel state = label("Status: OPEN");
         state.setForeground(new Color(0x64748B));
         text.add(state);
         if (thread.isRewardOffered()) text.add(label("Reward offered"));
@@ -52,12 +53,8 @@ final class ThreadCard extends JPanel {
         JPanel tagLabels = new JPanel(new GridLayout(0, 1, 0, 4));
         for (ItemTag tag : ItemTag.values()) {
             if (thread.getTags().contains(tag)) {
-                String name;
-                if (tag == ItemTag.ELECTRONICS) name = "Electronics";
-                else if (tag == ItemTag.STUDENT_ID_CARD) name = "Student ID Card";
-                else name = "Daily Item";
                 JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-                row.add(badge(name, new Color(0xEDF2F7), UiStyle.BLUE));
+                row.add(badge(tag.getDisplayName(), new Color(0xEDF2F7), UiStyle.BLUE));
                 tagLabels.add(row);
             }
         }

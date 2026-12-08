@@ -1,4 +1,4 @@
-# Lost and Found v1.1.0
+# Lost and Found v1.2.0
 
 The Java 17 desktop app opens at the Swing login screen. Enter a NetID and a display name to register or sign in. Signing in again with the same NetID and a new name updates the saved name. Earlier posts keep their published names. Log Out returns to the login screen.
 
@@ -8,17 +8,23 @@ Run from the project directory in PowerShell:
 
 ~~~powershell
 .\mvnw.cmd clean verify
-java -jar target/lost-and-found-1.1.0.jar
+java -jar target/lost-and-found-1.2.0.jar
 ~~~
 
 On macOS or Linux use `sh ./mvnw clean verify`. In an IDE, run `lostfound.Main`.
 The default build includes the desktop app and its integration tests. Tests that open windows require a display.
 
-Threads stay open until someone completes or deletes them. A completed thread disappears from the home screen and stays on disk. Any signed-in user can complete or delete a thread. A LOST thread can offer a reward and can have an empty location. FOUND threads require a location.
+Threads remain until a signed-in user completes or deletes them. Both actions immediately delete the thread, its replies and copied attachments. Delete asks for confirmation; Mark Completed acts immediately. There is no completed archive, expiration or timed deletion. A LOST thread can offer a reward chosen at creation and can have an empty location. FOUND threads require a location. Rewards cannot be edited afterward.
 
 ## Saved data
 
-Run from the same working directory to reuse `data/users` and `data/threads`. The app reads thread folders from versions 0.3.0, 1.0.0 and 1.1.0. Opening a thread leaves its metadata untouched. Creating or updating one writes format 1.1.0, which older builds cannot read. Replies retain their parent IDs and images stay in their thread folders. Keep the whole data directory together when moving it. Personal records and uploaded attachments are excluded from Git.
+Run from the same working directory to reuse `data/users` and `data/threads`. Opening a thread leaves its metadata untouched. Java Properties files store complete threads and parent IDs; copied attachments use paths relative to the data root. Move the whole data directory to preserve those references. Personal records and uploaded attachments are excluded from Git.
+
+Storage assumes intact app-generated records, with no manual data-folder edits or recovery of deleted records. It has no schema-version check or migration service. Normal file failures are still reported. Existing user-input and model/business-rule validation remains.
+
+## Adding item tags
+
+Edit `src/main/java/lostfound/enums/ItemTag.java` and rebuild. Each enum constant has a display label. Constants are separated by commas; the last ends with a semicolon. Creation checkboxes, filters, card labels and storage automatically include every constant. Keep existing constant names when using saved records.
 
 ## Backend demo
 
@@ -26,7 +32,9 @@ To package just the console demo and run backend tests, use `.\mvnw.cmd -Pbacken
 
 ## Design documents
 
-See the [backend design](docs/backend-v1.1.0.md) and [frontend design](docs/frontend-v1.1.0.md). Earlier version documents describe their original releases.
+See the complete [backend design](docs/backend-v1.2.0.md) and [frontend design](docs/frontend-v1.2.0.md). Earlier version documents describe their original releases and may include removed features.
+
+Release verification: 55 passing cases, including five Swing checks, with no failures, errors or skips on the development machine. Four window-based tests require a display. The backend-only profile runs 50 cases. Tests for corrupted/edited records were removed to match the storage assumptions.
 
 ## Workflow suggestions
 
